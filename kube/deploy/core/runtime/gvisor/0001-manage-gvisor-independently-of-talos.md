@@ -31,7 +31,7 @@ Use upstream release `20261123.0` initially. The newer `20261123.1` has a report
 ## Alternatives considered
 
 - **Keep the Talos extensions.** This retains the integrated image and upgrade process, but continues coupling gVisor updates to Talos images and node upgrades.
-- **Build and publish a custom OCI image containing upstream binaries.** This could avoid live downloads by nodes, but introduces a separate image build, registry, provenance, and maintenance path. The selected verified upstream download avoids that dependency while isolating network access from the host writer.
+- **Build and publish a custom OCI image containing upstream binaries.** This could avoid live downloads by nodes, but introduces a separate image build, registry, provenance, and maintenance path. The selected verified upstream download avoids that dependency. Cilium egress policy applies to the whole pod; the downloader has no host mount, and the separate host writer verifies the archive again.
 - **Automatically replace the active runtime on every update.** This simplifies operations but can break running sandboxes when their existing shims execute a different `runsc` version. Explicit drained activation accepts operational work to preserve compatibility.
 
 ## Consequences
