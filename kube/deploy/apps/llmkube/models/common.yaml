@@ -117,25 +117,25 @@ spec:
   timeout:
     http:
       requestTimeout: "0s"
----
-# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/modelpool_v1alpha1.json
-apiVersion: inference.llmkube.dev/v1alpha1
-kind: ModelPool
-metadata:
-  name: sinon-embed
-  namespace: llmkube
-spec:
-  nodeSelector:
-    kubernetes.io/hostname: sinon
-  gpu: 1
-  swapPolicy: sticky
-  default: qwen3-embedding-4b
-  swapBudget: 900s
-  members:
-    - inferenceServiceRef:
-        name: qwen3-embedding-4b
-    - inferenceServiceRef:
-        name: qwen3-embedding-0.6b
+# ---
+# # yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/modelpool_v1alpha1.json
+# apiVersion: inference.llmkube.dev/v1alpha1
+# kind: ModelPool
+# metadata:
+#   name: sinon-embed
+#   namespace: llmkube
+# spec:
+#   nodeSelector:
+#     kubernetes.io/hostname: sinon
+#   gpu: 1
+#   swapPolicy: sticky
+#   default: qwen3-embedding-4b
+#   swapBudget: 900s
+#   members:
+#     - inferenceServiceRef:
+#         name: qwen3-embedding-4b
+#     - inferenceServiceRef:
+#         name: qwen3-embedding-0.6b
 # ---
 # # yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/modelpool_v1alpha1.json
 # apiVersion: inference.llmkube.dev/v1alpha1
