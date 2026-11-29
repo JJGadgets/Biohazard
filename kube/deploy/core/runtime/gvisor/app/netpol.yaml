@@ -1,0 +1,15 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: gvisor-installer-download
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: gvisor-installer
+  egress:
+    - toFQDNs:
+        - matchName: storage.googleapis.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

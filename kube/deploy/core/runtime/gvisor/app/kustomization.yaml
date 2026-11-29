@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: gvisor-system
+resources:
+  - runtimeclass.yaml
+  - daemonset.yaml
+  - netpol.yaml
+configMapGenerator:
+  - name: gvisor-installer-scripts
+    files:
+      - release.conf
+      - check.sh
+      - download.sh
+      - install.sh
+      - activate.sh
