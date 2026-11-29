@@ -26,4 +26,3 @@ if [ ! -e /host/current ] && [ ! -L /host/current ]; then
 fi
 /scripts/check.sh
 echo "Staged $version; current is $(readlink /host/current)"
-exec sleep infinity

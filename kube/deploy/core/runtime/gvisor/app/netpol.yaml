@@ -7,22 +7,9 @@ spec:
     matchLabels:
       app.kubernetes.io/name: gvisor-installer
   egress:
-    - toFQDNs: &destinations
+    - toFQDNs:
         - matchName: storage.googleapis.com
       toPorts:
         - ports:
             - port: "443"
               protocol: TCP
-    - toEndpoints:
-        - matchLabels:
-            k8s:io.kubernetes.pod.namespace: kube-system
-            k8s:k8s-app: kube-dns
-        - matchLabels:
-            io.kubernetes.pod.namespace: kube-system
-            k8s-app: kube-dns
-      toPorts:
-        - ports:
-            - port: "53"
-              protocol: ANY
-          rules:
-            dns: *destinations

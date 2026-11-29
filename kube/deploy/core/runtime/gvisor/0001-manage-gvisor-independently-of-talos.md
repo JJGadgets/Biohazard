@@ -26,7 +26,7 @@ Use a Flux-managed node installer to stage a complete, pinned upstream gVisor re
 
 Initialize a stable `current` link only when absent. Staging a new version does not activate it: activate or roll back explicitly per node after draining it and removing all sandboxes using the previous version. Canary this approach while the existing extensions remain installed; remove both extensions from target Talos image schematics only after validation.
 
-Use upstream release `20261123.0` initially. The newer `20261123.1` has a reported [pod startup regression](https://github.com/gvisor/gvisor/issues/18019); its [upstream fix](https://github.com/gvisor/gvisor/pull/18033) was not released at decision time. Reevaluate this pin when a fixed release is available.
+Use upstream release `20261123.2` initially. It includes the cherry-pick of the fix for the pod startup regression reported in `20261123.1`. Renovate updates the release version and both architecture-specific archive digests atomically. See the [regression report](https://github.com/gvisor/gvisor/issues/18019) and [fix cherry-pick](https://github.com/gvisor/gvisor/pull/18055).
 
 ## Alternatives considered
 

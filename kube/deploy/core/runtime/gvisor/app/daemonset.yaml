@@ -10,7 +10,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: gvisor-installer
-        dns.home.arpa/cluster-default: "false"
+        dns.home.arpa/l7: "true"
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -52,27 +52,37 @@ spec:
           volumeMounts:
             - {name: scripts, mountPath: /scripts, readOnly: true}
             - {name: download, mountPath: /download}
-      containers:
-        - name: installer
+        - name: stage
           image: docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
           command: ["/bin/sh", "/scripts/install.sh"]
-          securityContext:
+          securityContext: &writer-security
             runAsUser: 0
             runAsGroup: 0
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
-          readinessProbe:
-            exec:
-              command: ["/bin/sh", "/scripts/check.sh"]
-            periodSeconds: 15
           resources:
             requests: {cpu: 10m, memory: 64Mi, ephemeral-storage: 128Mi}
             limits: {memory: 256Mi, ephemeral-storage: 512Mi}
           volumeMounts:
             - {name: scripts, mountPath: /scripts, readOnly: true}
             - {name: download, mountPath: /download, readOnly: true}
+            - {name: host, mountPath: /host}
+      containers:
+        - name: runtime-manager
+          image: docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+          command: ["sleep", "infinity"]
+          securityContext: *writer-security
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "/scripts/check.sh"]
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts, readOnly: true}
             - {name: host, mountPath: /host}
       volumes:
         - name: scripts
