@@ -140,6 +140,13 @@ spec:
             workingDir: *pvc
             securityContext: *sc
             probes: *probes
+          codex:
+            image: *img
+            command: ["/home/linuxbrew/.linuxbrew/bin/codex", "remote-control", "--no-daemon"]
+            env: *env
+            envFrom: *envFrom
+            workingDir: *pvc
+            securityContext: *sc
         serviceAccount:
           identifier: app
         initContainers:
@@ -244,8 +251,26 @@ spec:
         globalMounts:
           - subPath: data
             path: *pvc
-          - subPath: qwen-code-workspace # need the mkdir
-            path: "/home/openclaw/qwen-code-workspace" # work around my ~ bare git repo resulting in nested workspace
+        advancedMounts:
+          app:
+            app:
+              - subPath: openclaw
+                path: /.openclaw # tmp for migration
+            opencode:
+              - subPath: opencode-share
+                path: /.local/share/opencode
+              - subPath: opencode-state
+                path: /.local/state/opencode
+              - subPath: opencode-home
+                path: /.opencode
+            qwen:
+              - subPath: qwen
+                path: /.qwen
+              - subPath: qwen-code-workspace # need the mkdir
+                path: "/home/openclaw/qwen-code-workspace" # work around my ~ bare git repo resulting in nested workspace
+            codex:
+              - subPath: codex
+                path: /.codex
       misc:
         existingClaim: openclaw-misc
         globalMounts:
