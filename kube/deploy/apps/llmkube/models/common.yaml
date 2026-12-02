@@ -274,12 +274,23 @@ spec:
       displayName: qwen3-tts-12hz-1.7b
       inferenceServiceRef:
         name: qwen3-tts-12hz-1.7b
+    - name: qwen3-asr-0-6b
+      displayName: qwen3-asr-0.6b
+      inferenceServiceRef:
+        name: qwen3-asr-0.6b
     - name: apple-foundation-model-3-core-advanced
       external:
         model: system
         provider: openai
         url: http://silverhawk.internal:1976
   rules:
+    - name: qwen3-asr-0-6b
+      match:
+        models:
+          - qwen3-asr-0.6b
+      route:
+        backends:
+          - qwen3-asr-0-6b
     - name: qwen3-8-27b
       match:
         models:
