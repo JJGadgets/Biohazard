@@ -15,15 +15,3 @@ spec:
             ID: {op: In, value: ["endeavouros"]}
             BUILD_ID: {op: Exists}
             VERSION_ID: {op: DoesNotExist}
-
----
-apiVersion: nfd.k8s-sigs.io/v1alpha1
-kind: NodeFeature
-metadata:
-  name: sinon-nvidia-time-slicing
-  namespace: nvidia
-  labels:
-    nfd.node.kubernetes.io/node-name: sinon
-spec:
-  labels:
-    nvidia.com/device-plugin.config: sinon
