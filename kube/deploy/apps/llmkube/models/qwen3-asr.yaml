@@ -1,0 +1,132 @@
+---
+apiVersion: inference.llmkube.dev/v1alpha1
+kind: Model
+metadata:
+  name: qwen3-asr-0.6b
+  namespace: llmkube
+spec:
+  source: hf://ggml-org/Qwen3-ASR-0.6B-GGUF@b98bf4381df3b400b929dcaff0dc83b6dafe221b
+  files:
+    - Qwen3-ASR-0.6B-Q8_0.gguf
+  mmproj: mmproj-Qwen3-ASR-0.6B-Q8_0.gguf
+  fileSha256:
+    Qwen3-ASR-0.6B-Q8_0.gguf: 05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d
+    mmproj-Qwen3-ASR-0.6B-Q8_0.gguf: 3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d
+  format: gguf
+  quantization: Q8_0
+  hardware:
+    accelerator: cuda
+    gpu:
+      enabled: true
+      vendor: nvidia
+      count: 1
+      layers: 99
+      sharding:
+        strategy: none
+  prefetch: true
+  prefetchNodeSelector:
+    kubernetes.io/hostname: sinon
+  prefetchTolerations:
+    - key: llm.internal
+      operator: Exists
+      effect: NoSchedule
+  modelCache:
+    claimName: llmkube-models
+---
+apiVersion: inference.llmkube.dev/v1alpha1
+kind: InferenceService
+metadata:
+  name: qwen3-asr-0.6b
+  namespace: llmkube
+spec:
+  podLabels:
+    prom.home.arpa/kps: allow
+  modelRef: qwen3-asr-0.6b
+  runtime: llamacpp
+  image: ghcr.io/ggml-org/llama.cpp:server-cuda12-v1.1.0@sha256:207146b5b2f008987416fe51ea6e16a1cefb3d5385742ed03223f0f25fec09a2
+  # Eight slots ensure that both physical GPUs are visible with seven slots per GPU.
+  # Restrict CUDA to the single T4 before loading any weights.
+  command:
+    - /bin/bash
+    - -ec
+    - |
+      set -o pipefail
+      if ! devices=$(nvidia-smi --query-gpu=name,uuid --format=csv,noheader,nounits | awk -F ', *' '$1 == "Tesla T4" || $1 == "NVIDIA T4" {print $2}') ||
+         [[ ! "$devices" =~ ^GPU-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+        echo 'Expected exactly one visible NVIDIA T4 with a valid UUID' >&2
+        exit 1
+      fi
+      export CUDA_VISIBLE_DEVICES="$devices"
+      echo 'Selected NVIDIA T4 for inference'
+      exec /app/llama-server "$@"
+    - llama-server
+  nodeSelector:
+    kubernetes.io/hostname: sinon
+    nvidia.com/gpu.replicas: "7"
+  tolerations:
+    - key: llm.internal
+      operator: Exists
+      effect: NoSchedule
+  replicas: 1
+  endpoint:
+    port: 8080
+    path: /v1/audio/transcriptions
+    type: ClusterIP
+  modelCache:
+    claimName: llmkube-models
+    prefetch: true
+  resources:
+    gpu: 8
+    cpu: "10m"
+    memory: 1Gi
+    memoryLimit: 4Gi
+  contextSize: 4096
+  parallelSlots: 1
+  flashAttention: true
+  batchSize: 256
+  uBatchSize: 128
+  extraArgs:
+    - --load-mode
+    - none
+    - --no-webui
+    - --offline
+  env:
+    - name: TZ
+      value: Asia/Singapore
+    - name: LLAMA_ARG_DEVICE
+      value: CUDA0
+    - name: CUDA_DEVICE_ORDER
+      value: PCI_BUS_ID
+    - name: LLAMA_ARG_THREADS
+      value: "4"
+    - name: LLAMA_ARG_LOG_VERBOSITY
+      value: "1"
+    - name: CUDA_CACHE_PATH
+      value: /tmp/.nv
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: ${APP_UID_LLMKUBE:=65536}
+    runAsGroup: ${APP_UID_LLMKUBE:=65536}
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: RuntimeDefault
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: ${APP_UID_LLMKUBE:=65536}
+    runAsGroup: ${APP_UID_LLMKUBE:=65536}
+    fsGroup: ${APP_UID_LLMKUBE:=65536}
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  extraVolumes:
+    - name: tmp
+      emptyDir:
+        medium: Memory
+        sizeLimit: 16Mi
+  extraVolumeMounts:
+    - name: tmp
+      mountPath: /tmp

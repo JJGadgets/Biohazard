@@ -14,3 +14,13 @@ data:
         resources:
         - name: nvidia.com/gpu
           replicas: 8
+  sinon: |-
+    version: v1
+    flags:
+      migStrategy: none
+    sharing:
+      timeSlicing:
+        failRequestsGreaterThanOne: false
+        resources:
+        - name: nvidia.com/gpu
+          replicas: 7
