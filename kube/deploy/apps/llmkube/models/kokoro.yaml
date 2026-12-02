@@ -34,8 +34,6 @@ spec:
   replicas: 1
   nodeSelector:
     kubernetes.io/hostname: sinon
-    nvidia.com/gpu.count: "2"
-    nvidia.com/gpu.replicas: "7"
   tolerations:
     - key: llm.internal
       operator: Exists
@@ -46,28 +44,10 @@ spec:
     path: /v1/audio/speech
     type: ClusterIP
   resources:
-    # Seven slices exist per card, so eight guarantees both cards are visible.
-    gpu: 8
-    cpu: "100m"
+    gpu: 1
+    cpu: "10m"
     memory: 1Gi
-    memoryLimit: 4Gi
-  command:
-    - /bin/bash
-    - -ec
-    - |
-      devices=$(nvidia-smi --query-gpu=name,uuid --format=csv,noheader,nounits)
-      matches=$(printf '%s\n' "$devices" | awk -F ', *' '$1 == "Tesla T4" || $1 == "NVIDIA T4" {print $2}')
-      [ "$(printf '%s\n' "$matches" | awk 'NF {n++} END {print n+0}')" -eq 1 ] || { echo 'Expected exactly one NVIDIA T4' >&2; exit 1; }
-      [[ "$matches" =~ ^GPU-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || { echo "Invalid T4 GPU UUID" >&2; exit 1; }
-      export CUDA_VISIBLE_DEVICES="$matches"
-      echo "Selected T4 GPU $CUDA_VISIBLE_DEVICES"
-      python -c 'import sys, torch
-      if not torch.cuda.is_available(): sys.exit("CUDA unavailable")
-      name = torch.cuda.get_device_name(0)
-      if name not in ("Tesla T4", "NVIDIA T4"): sys.exit("CUDA selected unexpected GPU: " + name)
-      print("CUDA device:", name)'
-      cd /app
-      exec /app/entrypoint.sh
+    memoryLimit: 1Gi
   env:
     - name: DOWNLOAD_MODEL
       value: "false"
