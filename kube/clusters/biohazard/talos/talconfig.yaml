@@ -109,6 +109,8 @@ nodes:
             - siderolabs/nfsrahead
             - siderolabs/lldpd
             - siderolabs/kata-containers
+            - siderolabs/gvisor
+            - siderolabs/gvisor-debug
             - siderolabs/intel-ucode
             - siderolabs/i915
             - siderolabs/mei # Intel 12 gen & newer
@@ -208,6 +210,8 @@ nodes:
             - siderolabs/iscsi-tools
             - siderolabs/lldpd
             - siderolabs/kata-containers
+            - siderolabs/gvisor
+            - siderolabs/gvisor-debug
             - siderolabs/intel-ucode
             - siderolabs/i915
             - siderolabs/intel-ice-firmware
@@ -380,19 +384,6 @@ patches:
           evictionMinimumReclaim:
             memory.available: "1Gi"
             nodefs.available: "1Gi"
-
-  # patch containerd for spegel (discard)
-  - &spegel |
-    machine:
-      files:
-        - op: create
-          path: /etc/cri/conf.d/20-customization.part
-          permissions: 0o644
-          content: |
-            [plugins."io.containerd.cri.v1.images"]
-              discard_unpacked_layers = false
-            [plugins."io.containerd.cri.v1.runtime"]
-              device_ownership_from_security_context = true
 
   - &nfsMountOptions |
     machine:
