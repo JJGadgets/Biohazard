@@ -46,8 +46,8 @@ spec:
   resources:
     gpu: 1
     cpu: "10m"
-    memory: 1Gi
-    memoryLimit: 1Gi
+    memory: 200Mi
+    memoryLimit: 2Gi
   env:
     - name: DOWNLOAD_MODEL
       value: "false"
@@ -69,6 +69,18 @@ spec:
       value: /tmp
     - name: CUDA_CACHE_PATH
       value: /tmp/.nv
+    - name: MALLOC_ARENA_MAX
+      value: "2"
+    - name: MALLOC_TRIM_THRESHOLD_
+      value: "131072"
+    - name: OMP_NUM_THREADS
+      value: "1"
+    - name: MKL_NUM_THREADS
+      value: "1"
+    - name: OPENBLAS_NUM_THREADS
+      value: "1"
+    - name: TOKENIZERS_PARALLELISM
+      value: "false"
   probeOverrides:
     startup:
       httpGet: {path: /health, port: 8880}
@@ -97,8 +109,7 @@ spec:
     seccompProfile: {type: RuntimeDefault}
   extraVolumes:
     - name: tmp
-      emptyDir:
-        sizeLimit: 1Gi
+      emptyDir: {}
   extraVolumeMounts:
     - name: tmp
       mountPath: /tmp
