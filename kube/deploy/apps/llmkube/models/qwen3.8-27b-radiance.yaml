@@ -3,39 +3,6 @@
 apiVersion: inference.llmkube.dev/v1alpha1
 kind: Model
 metadata:
-  name: qwen3.8-27b-radiance
-  namespace: llmkube
-spec:
-  # This is AMD Quark MXFP4 quantization of the original base model, not a finetune.
-  # The .rad contains an optional DFlash2 drafter; runtime flags disable it.
-  source: hf://StillDeadcode/qwen3.8-27b-mxfp4@60bd413
-  files:
-    - qwen3.8-27b-mxfp4.rad
-  format: custom
-  quantization: MXFP4
-  reclaimPolicy: Delete
-  # prefetch: true
-  prefetchNodeSelector:
-    kubernetes.io/hostname: sinon
-  prefetchTolerations:
-    - key: llm.internal
-      operator: Exists
-      effect: NoSchedule
-  hardware:
-    accelerator: rocm
-    gpu:
-      enabled: true
-      vendor: amd
-      count: 1
-      # DRA owns placement; the existing claim can be shared within llmkube.
-      resourceClaims:
-        - name: gpu
-          resourceClaimName: r9700
----
-# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/model_v1alpha1.json
-apiVersion: inference.llmkube.dev/v1alpha1
-kind: Model
-metadata:
   name: qwen3.8-27b-iqr-v4-radiance
   namespace: llmkube
 spec:
@@ -45,69 +12,6 @@ spec:
     - qwen3.8-27b-iq4r-s-v4.rad
   format: custom
   quantization: IQR-V4
-  reclaimPolicy: Delete
-  # prefetch: true
-  prefetchNodeSelector:
-    kubernetes.io/hostname: sinon
-  prefetchTolerations:
-    - key: llm.internal
-      operator: Exists
-      effect: NoSchedule
-  hardware:
-    accelerator: rocm
-    gpu:
-      enabled: true
-      vendor: amd
-      count: 1
-      # DRA owns placement; the existing claim can be shared within llmkube.
-      resourceClaims:
-        - name: gpu
-          resourceClaimName: r9700
-# ---
-# # yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/model_v1alpha1.json
-# apiVersion: inference.llmkube.dev/v1alpha1
-# kind: Model
-# metadata:
-#   name: qwen3.8-27b-iq4r-s-v4-radiance
-#   namespace: llmkube
-# spec:
-#   source: hf://StillDeadcode/qwen3.8-27b-iqr-v4@e5f1b3ef70741d705a64a28b852acf3fcefcead7
-#   files:
-#     - qwen3.8-27b-iq4r-s-v4.rad
-#   format: custom
-#   quantization: IQ4R-S-V4
-#   prefetch: true
-#   prefetchNodeSelector:
-#     kubernetes.io/hostname: sinon
-#   prefetchTolerations:
-#     - key: llm.internal
-#       operator: Exists
-#       effect: NoSchedule
-#   hardware:
-#     accelerator: rocm
-#     gpu:
-#       enabled: true
-#       vendor: amd
-#       count: 1
-#       # DRA owns placement; the existing claim can be shared within llmkube.
-#       resourceClaims:
-#         - name: gpu
-#           resourceClaimName: r9700
----
-# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/model_v1alpha1.json
-apiVersion: inference.llmkube.dev/v1alpha1
-kind: Model
-metadata:
-  name: qwen3.8-27b-swift-m2xfp4-radiance
-  namespace: llmkube
-spec:
-  # This is AMD Quark MXFP4 quantization of the original base model, not a finetune.
-  # The .rad contains an optional DFlash2 drafter; runtime flags disable it.
-  source: hf://NateHawk85/Swift-1.5-Qwen3.8-27b-M2XFP4-GPTQ-Radiance@5448726f4ef4bcc258c69a8ccfb89d3d207e6da8
-  files:
-    - swift1.5-qwen3.8-27b-m2xfp4-gptqchal-ssmoutfp8-df2.rad
-  format: custom
-  quantization: M2XFP4
   reclaimPolicy: Delete
   # prefetch: true
   prefetchNodeSelector:
@@ -514,19 +418,19 @@ spec:
         - ALL
     seccompProfile:
       type: RuntimeDefault
----
-# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/gateway.networking.k8s.io/httproute_v1.json
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
-  name: radiance
-  namespace: llmkube
-spec:
-  hostnames: ["${APP_DNS_RADIANCE:=radiance}"]
-  parentRefs:
-    - name: envoy-internal
-      namespace: ingress
-  rules:
-    - backendRefs:
-        - name: qwen3-8-27b-radiance
-          port: 8000
+# ---
+# # yaml-language-server: $schema=https://k8s-schemas.home-operations.com/gateway.networking.k8s.io/httproute_v1.json
+# apiVersion: gateway.networking.k8s.io/v1
+# kind: HTTPRoute
+# metadata:
+#   name: radiance
+#   namespace: llmkube
+# spec:
+#   hostnames: ["${APP_DNS_RADIANCE:=radiance}"]
+#   parentRefs:
+#     - name: envoy-internal
+#       namespace: ingress
+#   rules:
+#     - backendRefs:
+#         - name: qwen3-8-27b-radiance
+#           port: 8000
