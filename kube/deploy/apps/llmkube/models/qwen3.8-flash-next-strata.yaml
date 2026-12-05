@@ -53,7 +53,7 @@ spec:
   modelRef: qwen3.8-flash-next-strata
   runtime: generic
   # Upstream Strata's gfx120x HIP build; pin both release and image digest.
-  image: ghcr.io/niko1221/strata:0.2.13-rocm-gfx120x@sha256:c68ebd4ecbf73f7f450bea4a60bbc014be83d78c9fbfbdc16df6f553cb442235
+  image: ghcr.io/niko1221/strata:0.2.27-rocm-gfx120x@sha256:51da56366c98eab27ef6163a0f817b8a0e77cf07fefccf0525129f735712572f
   nodeSelector:
     kubernetes.io/hostname: sinon
   tolerations:
@@ -234,7 +234,7 @@ spec:
       containers:
         - name: prepare
           # Matches the existing Strata InferenceService.
-          image: ghcr.io/niko1221/strata:0.2.13-rocm-gfx120x@sha256:c68ebd4ecbf73f7f450bea4a60bbc014be83d78c9fbfbdc16df6f553cb442235
+          image: ghcr.io/niko1221/strata:0.2.27-rocm-gfx120x@sha256:51da56366c98eab27ef6163a0f817b8a0e77cf07fefccf0525129f735712572f
           imagePullPolicy: IfNotPresent
 
           # Bypass the serving entrypoint.
