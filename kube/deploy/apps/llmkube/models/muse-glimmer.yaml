@@ -17,6 +17,7 @@ spec:
   # mmproj: mmproj-Muse-Glimmer-30B-Q8_0.gguf
   format: custom
   quantization: nvfp4-dflash-fp4
+  reclaimPolicy: Delete
   prefetchNodeSelector:
     kubernetes.io/hostname: sinon
   prefetchTolerations:
@@ -61,7 +62,7 @@ spec:
   stageModel: true
   resources:
     gpu: 1
-    cpu: "2"
+    cpu: "10m"
     memory: 26Gi
     memoryLimit: 26Gi
   parallelSlots: 10
@@ -88,7 +89,7 @@ spec:
     - --max-num-seqs
     - "10"
     - --kv-cache-dtype
-    - fp8
+    - i8
     - --num-speculative-tokens
     - "0" # TODO: test this out, starting with 3
     # Leave only the recommended kernel/driver headroom; reserve the rest for
