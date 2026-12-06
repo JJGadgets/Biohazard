@@ -184,6 +184,8 @@ spec:
   swapBudget: 900s
   members:
     - inferenceServiceRef:
+        name: qwen4-35b-a3b-radiance
+    - inferenceServiceRef:
         name: qwen3.8-27b-radiance
     # - inferenceServiceRef:
     #     name: qwen3.8-27b-pro-radiance
@@ -214,6 +216,10 @@ spec:
       displayName: kokoro
       inferenceServiceRef:
         name: kokoro-82m
+    - name: qwen4-35b-a3b-radiance
+      displayName: qwen4-35b-a3b
+      inferenceServiceRef:
+        name: qwen4-35b-a3b-radiance
     - name: qwen3-8-27b-radiance
       displayName: qwen3.8-27b
       inferenceServiceRef:
@@ -284,6 +290,14 @@ spec:
         provider: openai
         url: http://silverhawk.internal:1976
   rules:
+    - name: qwen4-35b-a3b
+      match:
+        models:
+          - qwen4-35b-a3b
+      route:
+        backends:
+          - qwen4-35b-a3b-radiance
+        poolActivation: Wait
     - name: qwen3-8-27b
       match:
         models:
