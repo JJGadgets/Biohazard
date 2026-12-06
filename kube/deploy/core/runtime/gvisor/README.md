@@ -4,17 +4,17 @@ The DaemonSet downloads the pinned upstream archive for each Linux amd64 or arm6
 
 The staging init container exits successfully after installation. A separate idle runtime-manager container checks readiness and provides the activation command.
 
-The Talos CRI patch targets Talos 1.13.12 and containerd 2.2.10. It leaves the default runtime unchanged and configures the existing `runsc` (systrap) and `runsc-kvm` handlers. `/var/lib/gvisor` must permit execution. Talos 1.14 changes `/var` execution behavior; revalidate the design before upgrading, without globally relaxing mount protections.
+The Talos CRI patch targets Talos 1.13.12 and containerd 2.2.10. It leaves the default runtime and extension-provided `runsc` (systrap) and `runsc-kvm` handlers unchanged. The new `runsc-flux` and `runsc-flux-kvm` handlers use the staged runtime. `/var/lib/gvisor` must permit execution. Talos 1.14 changes `/var` execution behavior; revalidate the design before upgrading, without globally relaxing mount protections.
 
-## Initial migration
+## Initial canary
 
-1. Reconcile the installer and verify that it is ready on every intended node and that `current` points to the staged version. Keep the existing gVisor extensions in the **running** Talos images during the canary; the repository's schematic is the extension-free target, so do not upgrade nodes to it yet.
-2. Select one physical node, cordon and drain it, and verify that all old gVisor sandboxes have terminated. Temporarily keep gVisor workload DaemonSets and pinned or cordon-tolerating workloads off that node until the smoke tests pass; a drain alone does not prevent them returning. Apply the Talos CRI patch to that node, following the normal Talos configuration workflow, and restart containerd or reboot as required. With the old extensions still installed, verify both RuntimeClasses with disposable `gvisor` and `gvisor-non-vm` pods on that node, including workload creation, execution, and deletion.
-3. Both repository Talos reboot and upgrade tasks automatically uncordon nodes. Instead, use a node-specific `talosctl` workflow that preserves the cordon throughout the canary and validation. Only after the canary succeeds, upgrade that drained node to its extension-free Talos image and repeat both smoke tests. Uncordon after success. Repeat one node at a time, preserving control-plane quorum and storage availability. If smoke tests fail, keep the node drained and roll back its Talos image/configuration and active runtime before retrying.
+1. Reconcile the installer first. On the selected physical node, verify the installer is ready and `current` points to the staged version. Keep its current Talos extension image; this procedure does not upgrade the image. If the previous invalid CRI configuration has already been staged, replace it with this configuration before the next boot.
+2. Cordon and drain the node, preserving control-plane quorum and storage availability. Keep workload DaemonSets and pinned or cordon-tolerating workloads off it during validation; Cilium and the installer DaemonSets must remain available. Stage the generated node configuration with `talosctl apply-config --nodes <talos-node> --file <generated-node-config> --mode=staged`, replacing any previously staged invalid configuration. At the scheduled maintenance time, run `talosctl reboot --nodes <talos-node>` for a **config-only reboot** on the current image; no image upgrade is needed. Talos 1.13.12 cannot apply `machine.files` with no reboot, and the CRI service does not support API restart. Do not use the repository reboot or upgrade tasks: they automatically uncordon nodes.
+3. After reboot, verify the existing gVisor extensions are installed and inspect `/etc/cri/conf.d/cri.toml` for both extension handlers and both new Flux handlers. Verify the two `/var/lib/gvisor/runsc-flux*.toml` files and the staged binaries on the node. Add `gvisor.home.arpa/flux-ready: "true"` to the node only after the configuration is loaded. Smoke test all four RuntimeClasses below; uncordon only after success. Repeat one node at a time. If validation fails, keep the node drained, remove its readiness label, and restore its prior machine configuration before retrying.
 
-## Smoke tests on a cordoned node
+## Smoke tests on a selected node
 
-Create a disposable pod using the example below, substituting the exact node name and running it once with each RuntimeClass (`gvisor` and `gvisor-non-vm`). `nodeName` deliberately bypasses the scheduler and cordon. Confirm the pod starts, execute `kubectl exec gvisor-smoke -- uname -a`, inspect its status, and delete it before testing the other class. Use a physical node for `gvisor` and check that it meets the RuntimeClass bare-metal requirement; direct assignment bypasses scheduler checks. Delete each smoke pod and confirm its sandbox is gone before a runtime switch.
+Create a disposable pod using the example below, substituting the exact node name and running it once with each RuntimeClass (`gvisor`, `gvisor-non-vm`, `gvisor-flux`, and `gvisor-flux-non-vm`). `nodeName` bypasses the scheduler and cordon, but the kubelet still enforces the admitted RuntimeClass node selector. Verify the node is physical and has the readiness label before testing the Flux classes. Confirm each pod starts, execute `kubectl exec gvisor-smoke -- uname -a`, inspect its status, delete it, and confirm its sandbox is gone before the next test.
 
 ```yaml
 apiVersion: v1
@@ -22,8 +22,8 @@ kind: Pod
 metadata:
   name: gvisor-smoke
 spec:
-  nodeName: <drained-node-name>
-  runtimeClassName: gvisor # repeat with gvisor-non-vm
+  nodeName: <kubernetes-node>
+  runtimeClassName: gvisor # repeat with all four classes
   restartPolicy: Never
   automountServiceAccountToken: false
   enableServiceLinks: false
@@ -43,12 +43,13 @@ spec:
 
 ## Activation, upgrades, and rollback
 
-A shim can execute `runsc` from the configured path again after startup. Never switch `current` while any old gVisor sandbox remains on the node. Cordon and drain the node, verify that all gVisor sandboxes are gone using the Talos/containerd tooling, and locate its installer pod. Then activate a version already staged on that node:
+A shim can execute `runsc` from the configured path again after startup. For activation or rollback, pause affected Flux-runtime workload controllers, remove `gvisor.home.arpa/flux-ready` from the selected Kubernetes node, and stop their pods. Use Talos/containerd tooling to verify that every sandbox using `current` has terminated; leave extension-backed pods running. Locate the installer pod and activate a version already staged on that node:
 
 ```sh
-kubectl -n gvisor-system exec <installer-pod-on-drained-node> -c runtime-manager -- /scripts/activate.sh <staged-version>
+kubectl label node <kubernetes-node> gvisor.home.arpa/flux-ready-
+kubectl -n gvisor-system exec <installer-pod-on-node> -c runtime-manager -- /scripts/activate.sh <staged-version>
 ```
 
-Run both RuntimeClass smoke tests on the drained node, then uncordon it. For rollback, repeat the drain and sandbox verification, activate a retained previous version using the same command, and smoke test before uncordoning. Staged releases are retained; remove old versions only after they are no longer needed for rollback and no nodes use them. Changing the pinned release in Git stages it on reconciliation but does not activate it on already initialized nodes.
+Temporarily restore `gvisor.home.arpa/flux-ready=true` before directing the two Flux smoke pods to the node, keeping workload controllers paused. On success, leave the label in place and resume controllers. On failure, remove the label again and keep controllers paused; stop any test sandbox using `current` before activating a retained previous version and repeating the smoke tests. Staged releases are retained; remove old versions only after they are no longer needed for rollback and no nodes use them. Changing the pinned release in Git rolls the installer via the ConfigMap hash and stages it on reconciliation; it does not activate it or roll workloads.
 
-Register a new or rebuilt node with a scheduling gate, such as an appropriate NoSchedule taint, before any gVisor workload can land on it. Keep gVisor DaemonSets and workloads that tolerate the gate or use `nodeName` off the node until validation is complete. Ensure Cilium and DNS reachability so the native-runtime installer can stage and initialize `current`. The CRI configuration can exist before staging, but gVisor workloads cannot start until the installer succeeds. Verify both RuntimeClasses before removing the gate and admitting those workloads. The directory persists across ordinary reboots; a rebuilt node with an empty directory bootstraps again.
+For a new or rebuilt node, verify the extension image and legacy handlers independently before admitting extension-backed workloads. Ensure Cilium and DNS reachability so the native-runtime installer can stage and initialize `current`; verify the Flux handlers, shim files and installer before adding the Flux readiness label and testing both Flux classes. Keep Flux workloads away until validation succeeds. The directory persists across ordinary reboots; a rebuilt node with an empty directory bootstraps again.

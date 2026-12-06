@@ -1,30 +1,34 @@
 machine:
   files:
     - op: create
-      path: /etc/cri/conf.d/30-gvisor-daemonset.part
+      path: /etc/cri/conf.d/20-customization.part
       permissions: 0o644
       content: |
-        [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc]
+        [plugins."io.containerd.cri.v1.images"]
+          discard_unpacked_layers = false
+        [plugins."io.containerd.cri.v1.runtime"]
+          device_ownership_from_security_context = true
+        [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-flux]
           runtime_type = "io.containerd.runsc.v1"
           runtime_path = "/var/lib/gvisor/current/containerd-shim-runsc-v1"
-          [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc.options]
+          [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-flux.options]
             TypeUrl = "io.containerd.runsc.v1.options"
-            ConfigPath = "/etc/cri/conf.d/gvisor-runsc.toml"
-        [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-kvm]
+            ConfigPath = "/var/lib/gvisor/runsc-flux.toml"
+        [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-flux-kvm]
           runtime_type = "io.containerd.runsc.v1"
           runtime_path = "/var/lib/gvisor/current/containerd-shim-runsc-v1"
-          [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-kvm.options]
+          [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-flux-kvm.options]
             TypeUrl = "io.containerd.runsc.v1.options"
-            ConfigPath = "/etc/cri/conf.d/gvisor-runsc-kvm.toml"
+            ConfigPath = "/var/lib/gvisor/runsc-flux-kvm.toml"
     - op: create
-      path: /etc/cri/conf.d/gvisor-runsc.toml
+      path: /var/lib/gvisor/runsc-flux.toml
       permissions: 0o644
       content: |
         binary_name = "/var/lib/gvisor/current/runsc"
         [runsc_config]
           platform = "systrap"
     - op: create
-      path: /etc/cri/conf.d/gvisor-runsc-kvm.toml
+      path: /var/lib/gvisor/runsc-flux-kvm.toml
       permissions: 0o644
       content: |
         binary_name = "/var/lib/gvisor/current/runsc"
