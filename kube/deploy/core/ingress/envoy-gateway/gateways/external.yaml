@@ -86,19 +86,16 @@ spec:
   tls:
     alpnProtocols:
       - h2
-    minVersion: "1.2"
+    minVersion: "1.3"
     maxVersion: "1.3"
-    ciphers:
-      - ECDHE-ECDSA-AES256-GCM-SHA384
-      - ECDHE-ECDSA-CHACHA20-POLY1305
-      - ECDHE-ECDSA-AES128-GCM-SHA256
+    # ciphers:
+    #   - ECDHE-ECDSA-AES256-GCM-SHA384
+    #   - ECDHE-ECDSA-CHACHA20-POLY1305
+    #   - ECDHE-ECDSA-AES128-GCM-SHA256
     ecdhCurves:
+      - MLKEM1024
       - X25519MLKEM768
-      - X25519
-      - P-256
     signatureAlgorithms:
-      - ed25519
-      - ecdsa_secp256r1_sha256
       - ecdsa_secp384r1_sha384
       - ecdsa_secp521r1_sha512
     # clientValidation: # TODO: uncomment once CAs have been added, v1.9.3 enforces requirement to reference CAs
@@ -120,7 +117,7 @@ spec:
       remove: ["Server", "X-Powered-By", "X-AspNet-Version", "X-AspNetMvc-Version"]
       set:
         - name: Strict-Transport-Security
-          value: max-age=31449600; includeSubDomains; preload
+          value: max-age=31622400; includeSubDomains; preload
         - name: X-Robots-Tag
           value: "noindex, nofollow" # anti search engines
         - name: Cache-Control
@@ -166,25 +163,23 @@ spec:
     #   failClosed: false
   http2:
     onInvalidMessage: TerminateStream
-  tls:
+    maxConcurrentStreams: 64
+  tls: # NOTE: DO NOT add `tls.session` as that enables TLS session resumption which enables replay attacks.
     alpnProtocols:
       - http/1.1
       - h2
-    minVersion: "1.2"
+    minVersion: "1.3"
     maxVersion: "1.3"
-    ciphers:
-      - ECDHE-ECDSA-AES128-GCM-SHA256
-      - ECDHE-ECDSA-AES256-GCM-SHA384
-      - ECDHE-ECDSA-CHACHA20-POLY1305
+    # ciphers:
+    #   - ECDHE-ECDSA-AES128-GCM-SHA256
+    #   - ECDHE-ECDSA-AES256-GCM-SHA384
+    #   - ECDHE-ECDSA-CHACHA20-POLY1305
     ecdhCurves:
+      - MLKEM1024
       - X25519MLKEM768
-      - X25519
-      - P-256
     signatureAlgorithms:
-      - ecdsa_secp256r1_sha256
       - ecdsa_secp384r1_sha384
       - ecdsa_secp521r1_sha512
-      - ed25519
     # clientValidation: # TODO: uncomment once CAs have been added, v1.9.3 enforces requirement to reference CAs
     #   optional: true
   connection:
@@ -204,7 +199,7 @@ spec:
       remove: ["Server", "X-Powered-By", "X-AspNet-Version", "X-AspNetMvc-Version"]
       set:
         - name: Strict-Transport-Security
-          value: max-age=31449600; includeSubDomains; preload
+          value: max-age=31622400; includeSubDomains; preload
         - name: X-Frame-Options
           value: "SAMEORIGIN"
         - name: X-Content-Type-Options
