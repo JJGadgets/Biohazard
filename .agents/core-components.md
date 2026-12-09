@@ -37,3 +37,10 @@
 | `reloader` | Restarts workloads on Secret/ConfigMap changes |
 | `spegel` | P2P container registry cache |
 | `flux-system` | Flux healthchecks and alerting templates |
+
+## Hardware and node-level workloads
+
+- Inspect actual node OS, labels, taints, topology, resources and existing driver/runtime ownership before making hardware changes. Do not assume all nodes run Talos. Keep required node-local services (networking, CSI, device discovery, drivers and monitoring) able to run on intended tainted nodes; avoid blanket tolerations for unrelated workloads.
+- Prefer supported vendor device plugins or DRA and existing device allocation mechanisms to custom host-device mappings. Verify exact device attributes, claim scope and sharing semantics, host-to-container device mapping, and compatibility with non-root execution. GPU counts, time-slice resources and CUDA ordinals do not uniquely identify a physical GPU.
+- Select the intended GPU or device class using supported scheduling/allocation constraints where available. Verify actual allocation rather than treating a startup script as a scheduler. Do not change node-wide time-slicing, drivers, runtime settings or allocation strategies for a single workload without explicit scope and impact review.
+- Check resource requests and limits, device sharing, system RAM versus VRAM, node-local storage and concurrent workloads together. Keep host-facing privileged operations isolated from application workloads.
