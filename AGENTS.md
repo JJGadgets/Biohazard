@@ -72,6 +72,16 @@ Security is the top priority in this repo. Key principles (non-exhaustive) inclu
 
 See [`.agents/security.md`](.agents/security.md) for full principles explanation and concrete implementation details.
 
+## Network Policies
+
+1. Core netpols in the Cilium folder must always remain generalized. Do not tailor them to a specific app unless the user explicitly specifies otherwise or there is a strongly justifiable reason.
+2. Netpols must be as simple as possible for maintainability. Prefer label-based netpols where possible; for most apps, label-based netpols are sufficient. If an app's namespace has multiple deployments or pods, a single netpol allowing all traffic within that namespace is sufficient.
+3. Label-based netpols use pod labels to opt into a netpol: a one-line change per label. The netpol exists on only one side (generally the destination side) instead of requiring paired changes to both source-side and destination-side netpols, which gets lengthy and tedious to maintain.
+4. Core components and core services are more likely to require app-specific netpols. If more than 2 apps access a given core component or core service, convert its netpols from paired app-side and core-side changes into a label-based netpol that exists only on the core component's side (with a clusterwide netpol if necessary). Any app in the cluster can opt in by adding the appropriate pod label.
+5. Intra-cluster traffic and traffic between pods does not need TLS encryption unless the user specifies otherwise. All cluster nodes are on a single flat L2 VLAN that contains only the cluster nodes. The network firewall filters traffic between the cluster and hosts outside it (due to the VLAN boundary), and Cilium-enforced netpols are the first line of defence for intra-cluster traffic, including pod-to-pod traffic.
+6. Prefer YAML anchors where possible to keep manifests DRY.
+7. Comments must be one-liners on the same line as the target line they apply to, and must follow ASD-STE100 standards.
+
 ## Conventions
 
 - GitOps only: don't make imperative `kubectl apply` changes for ongoing state — everything lives in Git and is reconciled by Flux.
