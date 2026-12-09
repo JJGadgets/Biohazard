@@ -32,3 +32,9 @@ StorageClasses (defined in `storageclass.yaml` + HR values):
 - **Non-critical mass storage (RWX)**: `file-ec-2-1` (CephFS erasure-coded) — e.g. thumbnails, transcode, game server files. Cheap, no backup.
 - **Non-critical RWO**: `block-2` (RBD 2-replica) — e.g. OpenClaw misc (Homebrew, Nix, Go cache).
 - **NAS-attached**: mount NFS directly as a pod volume (not a PVC).
+
+## Storage ownership and migrations
+
+- Inspect which controller creates each PVC and which workload mounts it. Prefer one ownership mechanism per claim; do not combine redundant operator-managed and static caches or assume a default claim is selected. Verify prefetch and runtime use the intended claim and that local claims and consumers can schedule on the same node.
+- Choose a StorageClass, access mode, reclaim policy, backup method and capacity from data durability and access requirements. Separate critical data from replaceable caches. Verify volume permissions, backup identity, snapshot compatibility, restore and prune behavior. Reuse the VolSync template and update its image-trigger value when the associated app image changes.
+- Preserve existing claims and user data during upgrades. Inspect format, cache path/revision, application migration, ownership and backup consistency; avoid implicit destructive changes or unnecessary data duplication. Check restart and restore behavior.

@@ -1,6 +1,6 @@
 # App Deployment Patterns
 
-All apps use the bjw-s/labs `app-template` Helm chart (OCIRepository), deployed via Flux HelmRelease. The standard layout per app: `app/` (HelmRelease + values), `ks.yaml` (Flux Kustomizations: one for app, one for PVC, optionally one for DB), `kustomization.yaml`, `ns.yaml`, `vars.yaml` (ExternalSecret from 1Password).
+Use the bjw-s/labs `app-template` Helm chart (app-local OCIRepository) for general-purpose applications, deployed via Flux HelmRelease. Use a native operator or upstream chart when it is required or better fits the application's lifecycle. The standard layout per app: `app/` (HelmRelease + values), `ks.yaml` (Flux Kustomizations: one for app, one for PVC, optionally one for DB), `kustomization.yaml`, `ns.yaml`, `vars.yaml` (ExternalSecret from 1Password).
 
 ## Common patterns (from app-template)
 
@@ -16,6 +16,17 @@ All apps use the bjw-s/labs `app-template` Helm chart (OCIRepository), deployed 
 - `networkpolicies`: built-in Kubernetes NetworkPolicy for same-namespace isolation.
 - `serviceMonitor`: for Prometheus metrics scraping.
 - `probes`: liveness + readiness, sometimes startup (for slow-starting apps).
+
+## Implementation and runtime compatibility
+
+- Follow the current scaffold, not an older chart example. Use YAML anchors for repeated values and keep shared resources separate from workload-specific manifests where that improves maintainability. Do not refactor unrelated files.
+- Prefer native image entrypoints, configuration, prefetch, storage and lifecycle mechanisms. Avoid extra proxies, scripts, source overlays, init containers and sidecars unless the required behavior cannot be achieved with existing features. Do not override defaults without a reason.
+- Verify every setting against the deployed image, chart and CRD. Inspect generated Pods, Jobs, Services, labels, arguments and mounts, not only the parent custom resource. Preserve client-facing service names, model IDs, ports, caching, sampling and timeout settings unless the task requires changing them.
+- Use the existing gateway and authentication components rather than another ingress proxy by default. Validate backend ports, health checks, startup duration, streaming and long-running request behavior. Distinguish service ports from container ports.
+- Use application-appropriate resource reservations and limits. Do not copy generic sizing or infer RAM needs from model size alone. Account for peak usage, startup, cache, tmpfs, mmap/mlock, parallel requests and node capacity. CPU requests reserve scheduling capacity; CPU limits throttle execution. Memory requests reserve capacity; memory limits can cause OOM kills.
+- On dedicated compute nodes, follow existing workload-specific request/limit conventions rather than reserving the entire node for each Pod. Do not introduce CPU limits or memory caps that interfere with intended execution without justification. Verify resource values against observed usage or explicit requirements; do not generalize numerical settings across workloads.
+- Use the existing isolation pattern appropriate to exposure, storage and device requirements. Validate UID/GID, filesystem ownership, writable paths, security context, service account permissions, runtime support and Pod Security Admission for all containers. See [security.md](security.md).
+- For upgrades, examine all dependent images, init containers, Jobs, CLI changes, config keys, data/cache formats, migrations, backup triggers and API clients. Preserve persistent data and user settings; plan migration and recovery before changing them.
 
 ## PVC pattern
 

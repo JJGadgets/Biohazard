@@ -32,3 +32,10 @@ HelmReleases get global defaults (interval 5m, timeout 1h, CRDs CreateReplace, r
 ## PostBuild Substitution
 
 Kustomizations receive `CLUSTER_NAME` plus vars from `biohazard-vars` and `biohazard-secrets` Secrets (synced from 1Password). Apps reference `${APP_DNS_<NAME>}`, `${APP_IP_<NAME>}`, `${APP_UID_<NAME>}`, `${CONFIG_TZ}`, etc. in their YAML — Flux substitutes these at build time.
+
+## Reconciliation and lifecycle ownership
+
+- Inspect the global patches, actual chart values and live CRD/controller semantics before adding local overrides. Verify Kustomization paths, chart references, substitutions, dependency order, namespaces, and generated resource names. Register only intended components at the cluster root.
+- Prefer native operator-managed lifecycle and prefetch to duplicate Jobs. Distinguish source artifact configuration, staging and serving configuration. Ensure bootstrap can complete before a component that depends on it exists; avoid circular dependencies.
+- Give each mutable field a clear owner. Check whether Flux, Helm, an operator or an autoscaler manages replicas, PVCs, resources and lifecycle state. Global HelmRelease drift exclusions do not automatically apply to other reconcilers or custom resources. Avoid fighting another controller's intended mutations.
+- For node-level or shared infrastructure changes, inspect the real upgrade/reboot tasks and scheduling behavior. Stage and verify before activation; retain a working rollback path. Do not assume a drain alone stops DaemonSets or pinned/tolerating workloads or that a reboot task preserves the cordon. Preserve quorum and storage availability, and test on a canary before broad rollout.

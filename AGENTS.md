@@ -20,7 +20,7 @@ All agents must follow these rules:
 
 5. Always use subagents to build code, but avoid parallelism with subagents.
 
-6. Security should always be the first cosideration.
+6. Security should always be the first consideration.
 
 7. Always write code adhering to secure coding practices.
 
@@ -31,6 +31,12 @@ All agents must follow these rules:
 10. Prefer YAML anchors where possible to keep manifests DRY.
 
 11. Comments must be one-liners on the same line as the target line they apply to, and must follow ASD-STE100 standards.
+
+12. Before implementing, inspect the current upstream baseline, the actual repository files, the relevant templates, comparable deployments, and shared infrastructure. Verify assumptions against the exact upstream version and its source, chart schema, CRDs, and runtime behavior where applicable. The current manifests take precedence over outdated examples.
+
+13. Keep changes within the requested scope. Prefer native application or operator features, existing repository components, and declarative configuration. Do not introduce custom scripts, controllers, sidecars, shared infrastructure changes, or unrelated upgrades without a demonstrated need. Preserve existing behavior and tuning unless the task requires a change.
+
+14. Verify the complete change against its intended upstream base, including rendered resources, controller ownership, runtime compatibility, security boundaries, and operational lifecycle where applicable. Do not equate successful rendering with successful deployment. See [`.agents/ci.md`](.agents/ci.md).
 
 ## Tooling
 
@@ -72,7 +78,7 @@ Key files:
 
 ## Security (always first consideration)
 
-Security is the top priority in this repo. Key principles (non-exhaustive) include defense in depth, least privilege, default deny, zero trust, encryption everywhere, secret hygiene, attack surface minimization, secure by default, and supply chain & vulnerability management. Security posture should always be continuously improved and adaptable to both old and emerging threats.
+Security is the top priority in this repo. Key principles (non-exhaustive) include defense in depth, least privilege, default deny, zero trust, encryption at trust boundaries, secret hygiene, attack surface minimization, secure by default, and supply chain & vulnerability management. Security posture should always be continuously improved and adaptable to both old and emerging threats.
 
 See [`.agents/security.md`](.agents/security.md) for full principles explanation and concrete implementation details.
 
@@ -90,8 +96,8 @@ See [`.agents/security.md`](.agents/security.md) for full principles explanation
 - `driftDetection.mode: warn` is set globally on HelmReleases; `/spec/replicas` is ignored so you can scale for debugging without Helm reverting it.
 - Renovate ignorePaths: `**/archive/**`, `**/.archive/**`, `./.git`, `**/ignore/**` — do not reference `.archive/`.
 - Commit signing is enabled (see `task gitconfig`).
-- All network access is default-deny; apps must explicitly label pods for every egress/ingress path they need.
-- Prefer defense-in-depth: gvisor/kata runtime isolation + CiliumNetworkPolicy + Authentik auth + TLS hardening + security headers.
+- All network access is default-deny except explicit shared allowances; apps must opt into necessary paths using existing labels or narrowly scoped policies.
+- Prefer defense-in-depth: user namespaces or gvisor/kata runtime isolation as appropriate + CiliumNetworkPolicy + Authentik auth + TLS hardening + security headers.
 - App images are pinned with digests (`image.tag: version@sha256:...`); Renovate updates them.
 
 ## Detailed Topics

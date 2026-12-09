@@ -8,6 +8,17 @@
 - **BGP**: `loadbalancer/BGP.yaml` — `CiliumBGPClusterConfig` peers with the FortiGate router (ASN `${ASN_ROUTER}`) and node-local BIRD (ASN `${ASN_CLUSTER_NODES}`). Advertises PodCIDR (no masquerade), CiliumPodIPPools, and LoadBalancer Service IPs.
 - **NetworkPolicy**: `netpols/` contains cluster-wide default policies. `labelled-allow-egress.yaml` maps egress labels to destinations (FQDN, CIDR, entities). `labelled-allow-ingress.yaml` maps ingress labels to sources. `cluster-default-kube-dns.yaml` allows DNS to kube-dns with L7 DNS filtering for pods labelled `dns.home.arpa/l7: "true"`. `flux.yaml` allows Flux egress to world + apiserver.
 
+## Network policy implementation
+
+Follow the Network Policies rules in [AGENTS.md](../AGENTS.md). Inspect the live repository's shared policies and the destination service's opt-in policies before writing a new policy.
+
+- Use existing opt-in labels for common paths, including `egress.home.arpa/apiserver: allow` for API server access. Do not duplicate shared DNS, monitoring, ingress, database or service egress rules. Keep both ingress and egress authorization correct; one label can select policies maintained together by the destination service.
+- Keep core Cilium policies generalized. Do not add app-specific exclusions or labels to shared DNS policy to accommodate one workload. Ordinary kube-dns access is already allowed. For FQDN egress use the existing L7 DNS mechanism where supported; where generated Pods cannot accept labels, use a narrowly scoped app-local L7 DNS policy if needed. Verify policy composition and Cilium behavior rather than assuming that a narrower allow rule cancels a broader allow.
+- The shared `dns.home.arpa/l7: "true"` policy proxies DNS queries but permits wildcard DNS names; it does not by itself restrict which FQDNs can be resolved or reached. Check effective DNS and HTTPS egress separately. Do not claim DNS query allowlisting from this label alone.
+- For dedicated services used by multiple apps, follow the destination-owned opt-in pattern in Authentik or LLMKube. Do not permit all cluster endpoints merely because the service is internal. Verify namespace selectors for cross-namespace traffic and use native chart/operator-generated labels where stable; add custom labels only when needed.
+- Consolidate policies for equivalent trust boundaries. Use the standard same-namespace policy where appropriate; restrict exceptional workloads with distinct trust boundaries. Use L4 rules for inference, streaming and other long-lived traffic unless L7 processing is necessary and compatible. Restrict monitoring, admin, download and serving access to their intended clients and ports.
+- Verify effective policy against rendered and operator-generated Pods, including Jobs, rollouts and replacements. Check allowed and denied paths when runtime access is available. Intra-cluster TLS follows the explicit exception in AGENTS.md; do not add unnecessary internal TLS or remove existing TLS controls implicitly.
+
 ## BIRD
 
 `kube/deploy/core/_networking/bird/` — runs on each node, redistributes Cilium LB IPs (from `${IP_LB_CIDR}`) into the kernel routing table via BGP to node-local Cilium and OSPF to upstream router. This allows older L3 switches that don't speak BGP to route to LoadBalancer IPs. The FortiGate router does not need BIRD — it peers with Cilium directly via BGP.
