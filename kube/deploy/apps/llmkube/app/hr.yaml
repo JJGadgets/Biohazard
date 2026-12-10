@@ -59,7 +59,11 @@ spec:
     # explicit, app-owned claimName PVCs from pvc.yaml, which override this
     # operator-managed per-service cache provisioning configuration.
     modelCache:
-      enabled: false
+      enabled: true
+      mode: shared
+      existingClaim: llmkube-model-cache
+      # size: 300Gi
+      # storageClass: local-xfs
   postRenderers:
     - kustomize:
         patches:
