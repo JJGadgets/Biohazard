@@ -73,8 +73,12 @@ spec:
         name: pr-reviewer-secrets
         key: dsn
 
-      webhook: # The controller polls GitHub instead of listening.
-        enabled: false
+      webhook: # The controller serves the HMAC-guarded GitHub webhook intake.
+        enabled: true
+        port: 8080
+        existingSecret:
+          name: pr-reviewer-webhook
+          key: webhook-secret
       reconcile:
         enabled: true
         intervalMs: 300000
@@ -147,7 +151,7 @@ spec:
 
       service:
         webhook:
-          enabled: false
+          enabled: true
 
       persistence:
         durable-state:
