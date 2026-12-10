@@ -35,6 +35,14 @@ Follow the Network Policies rules in [AGENTS.md](../AGENTS.md). Inspect the live
 
 Apps create `HTTPRoute` resources attaching to these Gateways (via `parentRefs` with `sectionName: internal`/`external`). Path-based routing and header matching are used for fine-grained control (e.g. Immich exposes only share/album paths externally).
 
+## Webhooks
+
+Both GitHub webhooks arrive through the cloudflared tunnel and land on the envoy-external `external` listener. The webhook hostnames must be subdomains of `${DNS_MAIN}` for that listener's certs.
+
+- **konflate**: `${APP_DNS_KONFLATE_WEBHOOK}`, PathPrefix `/hooks` → Service `konflate:8080`. konflate verifies the payload HMAC with `KONFLATE_WEBHOOK_SECRET`.
+- **Flux Receiver**: `${APP_DNS_FLUX_WEBHOOK}`, PathPrefix `/hook/` → Service `webhook-receiver:80`. The receiver verifies the `webhook-token-github` token; the path is `/hook/sha256sum(token+name+namespace)`.
+- Webhook routes stay unauthenticated — GitHub cannot do an Authentik login, so never attach the forward-auth component to them. All other traffic stays internal.
+
 ## Forward-Auth (Authentik)
 
 `kube/deploy/core/ingress/envoy-gateway/forward-auth/` — `SecurityPolicy` template for Envoy Gateway extAuth. Apps include this as a Kustomize component and set `AUTH_ROUTE` to their HTTPRoute name. It forwards `Cookie` header to Authentik's `/outpost.goauthentik.io/auth/envoy` endpoint, with `failOpen: false` and `recomputeRoute: true`.
