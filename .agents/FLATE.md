@@ -40,6 +40,8 @@ flate diff images --path ./kube --path-orig ../baseline/kube -o json
 flate test all --path ./kube
 ```
 
+In this repo, `flate build hr/ks` and `flate test` need `--allow-missing-kinds Secret`: the root KS `substituteFrom` reads `biohazard-vars`/`biohazard-secrets`, and without the flag that failure hides discovery. Also, `flate build ks <app>` fails in 0.8.2 for apps with app-local OCIRepository sources (store-scope limitation); `flate test all` and `flate build hr` are the working gates.
+
 ### Output Formats
 
 | Command | Targets | Output Formats |
