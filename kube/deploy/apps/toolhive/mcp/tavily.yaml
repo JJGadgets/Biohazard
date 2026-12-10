@@ -11,11 +11,8 @@ spec:
   remoteUrl: https://mcp.tavily.com/mcp/
   transport: streamable-http
   headerForward:
-    addHeadersFromSecret:
-      - headerName: Authorization
-        valueSecretRef:
-          name: toolhive-secrets
-          key: tavily
+    addPlaintextHeaders:
+      X-Tavily-Access-Mode: keyless # keyless access mode header, not secret
 ---
 # yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
 apiVersion: cilium.io/v2

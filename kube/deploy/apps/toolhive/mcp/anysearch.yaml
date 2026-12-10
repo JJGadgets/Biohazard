@@ -11,11 +11,6 @@ spec:
   remoteUrl: https://api.anysearch.com/mcp
   transport: streamable-http
   headerForward:
-    addHeadersFromSecret:
-      - headerName: Authorization
-        valueSecretRef:
-          name: toolhive-secrets
-          key: anysearch
     addPlaintextHeaders:
       X-Anysearch-Client: mcp/1.0.0 # client id header, not secret
 ---
