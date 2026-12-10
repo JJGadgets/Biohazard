@@ -20,14 +20,14 @@ spec:
       repository: docker.io/wlambert/velociraptor
       tag: latest@sha256:06c68fefa291a7c294e54b01c7dad1e772bca484cd4c240848b32e5ceb0adebe
     env:
-      TZ: "${CONFIG_TZ}"
+      TZ: "${CONFIG_TZ:=Asia/Singapore}"
     service:
       main:
         enabled: true
         type: LoadBalancer
         externalTrafficPolicy: Local
         annotations:
-          coredns.io/hostname: "${APP_DNS_VELOCIRAPTOR}"
+          coredns.io/hostname: "${APP_DNS_VELOCIRAPTOR:=velociraptor.internal}"
         ports:
           http:
             port: &gui 8889
@@ -41,9 +41,9 @@ spec:
         primary: true
         ingressClassName: "nginx-internal"
         annotations:
-          external-dns.alpha.kubernetes.io/target: "${IP_EC2_INGRESS}"
+          external-dns.alpha.kubernetes.io/target: "${IP_EC2_INGRESS:=10.255.255.1}"
         hosts:
-          - host: &host "${APP_DNS_VELOCIRAPTOR}"
+          - host: &host "${APP_DNS_VELOCIRAPTOR:=velociraptor.internal}"
             paths:
               - path: /gui
                 pathType: Prefix

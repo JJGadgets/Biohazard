@@ -20,7 +20,7 @@ spec:
       repository: ghcr.io/onedr0p/excalidraw
       tag: latest@sha256:bafe3a1e529aac9e9d536199e77133b60bfce4413458ee0a46e48fb07095d23b
     env:
-      TZ: "${CONFIG_TZ}"
+      TZ: "${CONFIG_TZ:=Asia/Singapore}"
     service:
       main:
         ports:
@@ -32,11 +32,11 @@ spec:
         primary: true
         ingressClassName: "nginx-internal"
         annotations:
-          external-dns.alpha.kubernetes.io/target: "${IP_EC2_INGRESS}"
+          external-dns.alpha.kubernetes.io/target: "${IP_EC2_INGRESS:=10.255.255.1}"
           nginx.ingress.kubernetes.io/auth-signin: |-
-            https://${APP_DNS_EXCALIDRAW}/outpost.goauthentik.io/start?rd=$escaped_request_uri
+            https://${APP_DNS_EXCALIDRAW:=excalidraw.internal}/outpost.goauthentik.io/start?rd=$escaped_request_uri
         hosts:
-          - host: &host "${APP_DNS_EXCALIDRAW}"
+          - host: &host "${APP_DNS_EXCALIDRAW:=excalidraw.internal}"
             paths:
               - path: /
                 pathType: Prefix

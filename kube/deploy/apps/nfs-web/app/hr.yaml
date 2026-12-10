@@ -28,7 +28,7 @@ spec:
               tag: "latest@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7"
             command: ["caddy", "file-server", "--browse", "--access-log", "--listen", ":8080", "--root", "/config"]
             env:
-              TZ: "${CONFIG_TZ}"
+              TZ: "${CONFIG_TZ:=Asia/Singapore}"
             securityContext:
               readOnlyRootFilesystem: true
               allowPrivilegeEscalation: false
@@ -55,7 +55,7 @@ spec:
         #   external-dns.alpha.kubernetes.io/target: "${DNS_SHORT_HOME}"
         #   external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
         hosts:
-          - host: &host "${APP_DNS_NFS_WEB}"
+          - host: &host "${APP_DNS_NFS_WEB:=nfs-web.internal}"
             paths:
               - path: /
                 pathType: Prefix
@@ -84,7 +84,7 @@ spec:
       config:
         enabled: true
         type: nfs
-        server: "${IP_TRUENAS}"
+        server: "${IP_TRUENAS:=10.255.255.1}"
         path: "${PATH_NAS_PERSIST_K8S}/nfs-web"
         advancedMounts:
           main:

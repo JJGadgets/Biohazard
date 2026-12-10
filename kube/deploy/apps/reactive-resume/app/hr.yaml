@@ -34,10 +34,10 @@ spec:
               repository: "ghcr.io/jjgadgets/reactive-resume"
               tag: "server-3.7.5"
             env: &env
-              TZ: "${CONFIG_TZ}"
-              PUBLIC_URL: "http://${APP_IP_REACTIVE_RESUME}:3000"
-              PUBLIC_SERVER_URL: "http://${APP_IP_REACTIVE_RESUME}:3100"
-              STORAGE_URL_PREFIX: "https://${APP_DNS_RGW_S3}/reactive-resume-media"
+              TZ: "${CONFIG_TZ:=Asia/Singapore}"
+              PUBLIC_URL: "http://${APP_IP_REACTIVE_RESUME:=10.255.255.1}:3000"
+              PUBLIC_SERVER_URL: "http://${APP_IP_REACTIVE_RESUME:=10.255.255.1}:3100"
+              STORAGE_URL_PREFIX: "https://${APP_DNS_RGW_S3:=rgw.internal}/reactive-resume-media"
               POSTGRES_HOST: "pg-home-rw.pg.svc.cluster.local"
               POSTGRES_DB:
                 valueFrom:
@@ -103,7 +103,7 @@ spec:
         type: LoadBalancer
         externalTrafficPolicy: Cluster
         annotations:
-          "io.cilium/lb-ipam-ips": "${APP_IP_REACTIVE_RESUME}"
+          "io.cilium/lb-ipam-ips": "${APP_IP_REACTIVE_RESUME:=10.255.255.1}"
         ports:
           http:
             port: 3100
@@ -118,9 +118,9 @@ spec:
           nginx.ingress.kubernetes.io/use-regex: "true"
           nginx.ingress.kubernetes.io/rewrite-target: "/$2"
           nginx.ingress.kubernetes.io/whitelist-source-range: |
-            ${IP_JJ_V4}
+            ${IP_JJ_V4:=127.0.0.1/32}
         hosts:
-          - host: &host "${APP_DNS_REACTIVE_RESUME}"
+          - host: &host "${APP_DNS_REACTIVE_RESUME:=reactive-resume.internal}"
             paths:
               - path: "/api(/|$)(.*)"
                 pathType: ImplementationSpecific
@@ -135,7 +135,7 @@ spec:
         className: "nginx-internal"
         annotations:
           nginx.ingress.kubernetes.io/whitelist-source-range: |
-            ${IP_JJ_V4}
+            ${IP_JJ_V4:=127.0.0.1/32}
         hosts:
           - host: *host
             paths:
