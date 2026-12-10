@@ -7,6 +7,19 @@ metadata:
 spec:
   accessModes:
     - ReadWriteOnce
+  storageClassName: local
+  resources:
+    requests:
+      storage: 1Mi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: llmkube-model-cache
+  namespace: llmkube
+spec:
+  accessModes:
+    - ReadWriteOnce
   storageClassName: local-xfs
   resources:
     requests:
