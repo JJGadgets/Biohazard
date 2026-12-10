@@ -18,8 +18,8 @@ spec:
       statusCheckName: "Flux Diff (kube, kustomization)" # keep the required-check name for automerge
       prComments: true # post/update the rendered summary comment
       publicUrl: "https://${APP_DNS_KONFLATE}" # status/comment links point at the internal UI
-      appClientId: "${KONFLATE_APP_CLIENT_ID}" # BOT GitHub App; mints short-lived installation tokens
-      kubeVersion: "{{ .Capabilities.KubeVersion.Version }}" # track the cluster Helm sees (chart tpl's it at install)
+      appClientId: "${KONFLATE_APP_CLIENT_ID}" # BOT GitHub App; creates short-lived installation tokens
+      kubeVersion: "{{ .Capabilities.KubeVersion.Version }}" # track the cluster's Kubernetes version; the chart fills it in at install
     secret:
       existingSecret: konflate-secrets # KONFLATE_WEBHOOK_SECRET + KONFLATE_APP_PRIVATE_KEY from 1Password
     podLabels:
@@ -36,7 +36,7 @@ spec:
       size: 10Gi
     resources:
       limits:
-        memory: 2Gi # ~200 Kustomizations; sweeping renders need >1Gi (chart guidance: ~180 apps)
+        memory: 2Gi # ~200 Kustomizations; large renders can need >1Gi (chart guidance: ~180 apps)
       requests:
         cpu: 50m
         memory: 512Mi
