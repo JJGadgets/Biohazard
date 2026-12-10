@@ -114,6 +114,8 @@ spec:
             labels:
               db.home.arpa/pg: pg-home
               egress.home.arpa/apiserver: allow
+              egress.home.arpa/github: allow # Shared CCNP replaces the app CNP FQDN rules.
+              ingress.home.arpa/envoy-external: allow # Envoy-external gateway may reach the webhook port.
           initContainers:
             evidence-config:
               image:

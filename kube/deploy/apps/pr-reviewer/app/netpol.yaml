@@ -1,37 +1,25 @@
 ---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
-  name: pr-reviewer-controller
-  namespace: pr-reviewer
+  name: pr-reviewer
+  namespace: &ns pr-reviewer
 spec:
-  endpointSelector:
-    matchLabels:
-      app.kubernetes.io/name: pr-reviewer
-      app.kubernetes.io/instance: pr-reviewer
+  endpointSelector: {} # Deny all ingress for every pod in this namespace.
   ingress: []
-  egress:
-    - toFQDNs: # Allow only the GitHub API and clone hosts.
-        - matchName: api.github.com
-        - matchName: github.com
-        - matchPattern: "*.githubusercontent.com"
-      toPorts:
-        - ports:
-            - port: "443"
-              protocol: TCP
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
   name: pr-reviewer-worker
-  namespace: pr-reviewer
+  namespace: &ns pr-reviewer
 spec:
   endpointSelector: # The executor stamps this label on every worker Job pod.
     matchLabels:
       app.kubernetes.io/managed-by: pr-reviewer-action
-  ingress: []
-  egress:
-    - toEndpoints:
+  egress: # Worker egress stays app-local until upstream #1964 is re-pinned.
+    - toEndpoints: # Workers reach only the llmkube router.
         - matchLabels:
             io.kubernetes.pod.namespace: llmkube
             inference.llmkube.dev/model-router: llmkube-router
@@ -39,7 +27,7 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
-    - toFQDNs: # The worker reads the GitHub API only.
+    - toFQDNs: # Workers read the GitHub API only.
         - matchName: api.github.com
       toPorts:
         - ports:
