@@ -1,0 +1,32 @@
+---
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Repository
+metadata:
+  name: "${PVC}-kopia"
+spec:
+  backend:
+    s3:
+      bucket: "${SECRET_VOLSYNC_R2_BUCKET}" # Flux postBuild var from biohazard-vars or biohazard-secrets; add the key out-of-band first
+      prefix: "${PVC}/"
+      endpoint: "${SECRET_VOLSYNC_R2_HOST}" # Flux postBuild var from biohazard-vars or biohazard-secrets; add the key out-of-band first; kopia wants a bare host, so keep no scheme in the 1P value
+      region: "auto"
+      auth:
+        secretRef:
+          name: "vs-${PVC}-kopia"
+  encryption:
+    passwordSecretRef:
+      name: "vs-${PVC}-kopia"
+      key: KOPIA_PASSWORD
+  create:
+    enabled: true # initialize the kopia repo on first run
+  moverDefaults:
+    podLabels:
+      egress.home.arpa/r2: "allow" # reuse the shared labelled-allow-egress-cloudflare-r2 netpol
+    cache:
+      mode: Persistent
+      capacity: "${CACHESIZE:=2Gi}"
+      storageClassName: "${CACHE:=block}"
+    resources:
+      limits:
+        cpu: 500m
+        memory: "${LMEM:=2Gi}"

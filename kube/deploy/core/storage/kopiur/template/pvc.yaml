@@ -1,0 +1,20 @@
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: "${PVC}"
+  labels:
+    snapshot.home.arpa/enabled: "true"
+    kustomize.toolkit.fluxcd.io/prune: "Disabled"
+    app.kubernetes.io/pvc-name: "${PVC}"
+spec:
+  storageClassName: "${SC:=file}"
+  accessModes: ["${ACCESSMODE:=ReadWriteMany}"]
+  volumeMode: "${VOLUMEMODE:=Filesystem}"
+  resources:
+    requests:
+      storage: "${SIZE:=20Gi}"
+  dataSourceRef:
+    apiGroup: "kopiur.home-operations.com"
+    kind: "Restore"
+    name: "${PVC}-bootstrap"
