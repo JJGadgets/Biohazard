@@ -33,7 +33,7 @@ spec:
               tag: 1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
             args: ["serve", "ftp", "/data", "--addr=:$(FTP_PORT)", "--log-level=DEBUG", "--use-json-log", "--rc", "--rc-addr=:$(HTTP_PORT)", "--rc-serve", "--rc-serve-no-modtime", "--rc-web-gui", "--rc-web-gui-no-open-browser", "--rc-enable-metrics", "--metrics-addr=:$(METRICS_PORT)", "--exclude", "**/／*", "--exclude", "**/／**", "--exclude", "Nintendo 3DS/title/*/*/content/*.app", "--exclude", "**.cia", "--exclude", "**.fbi", "--exclude", "**.nds", "--exclude", "**.mp3", "--exclude", "**.m4a", "--exclude", "**.aac", "--exclude", "**.wav", "--exclude", "**.flac"]
             env: &env
-              TZ: "${CONFIG_TZ}"
+              TZ: "${CONFIG_TZ:=Asia/Singapore}"
               FTP_PORT: &ftp 2121
               HTTP_PORT: &http 8080
               METRICS_PORT: &metrics 9090
@@ -68,7 +68,7 @@ spec:
           ttlSecondsAfterFinished: 3600
           failedJobsHistory: 1
           backoffLimit: 2
-          timeZone: "${CONFIG_TZ}"
+          timeZone: "${CONFIG_TZ:=Asia/Singapore}"
         containers:
           main: &rclct
             image: *img
