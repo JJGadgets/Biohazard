@@ -27,7 +27,35 @@ spec:
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
-  name: pr-reviewer-ids # This Secret holds IDs, not credentials.
+  name: pr-reviewer-ids # This Secret holds IDs and public DNS names, not credentials.
+  namespace: pr-reviewer
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: 1p
+  dataFrom:
+    - extract:
+        key: "pr-reviewer - ${CLUSTER_NAME}"
+    - extract:
+        key: ".${CLUSTER_NAME}-vars"
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: pr-reviewer-ids
+    template:
+      engineVersion: v2
+      type: Opaque
+      data:
+        PR_REVIEWER_GITHUB_APP_ID: '{{ .GITHUB_APP_ID }}'
+        PR_REVIEWER_GITHUB_INSTALLATION_ID: '{{ .GITHUB_INSTALLATION_ID }}'
+        APP_DNS_PR_REVIEWER_WEBHOOK: '{{ .APP_DNS_PR_REVIEWER_WEBHOOK }}' # Public webhook hostname.
+        DNS_CF: '{{ .DNS_CF }}' # Cloudflare record target for public hostnames.
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: pr-reviewer-webhook # HMAC secret for the GitHub webhook intake.
   namespace: pr-reviewer
 spec:
   refreshInterval: 1h
@@ -40,10 +68,9 @@ spec:
   target:
     creationPolicy: Owner
     deletionPolicy: Retain
-    name: pr-reviewer-ids
+    name: pr-reviewer-webhook
     template:
       engineVersion: v2
       type: Opaque
       data:
-        PR_REVIEWER_GITHUB_APP_ID: '{{ .GITHUB_APP_ID }}'
-        PR_REVIEWER_GITHUB_INSTALLATION_ID: '{{ .GITHUB_INSTALLATION_ID }}'
+        webhook-secret: '{{ .WEBHOOK_SECRET }}'

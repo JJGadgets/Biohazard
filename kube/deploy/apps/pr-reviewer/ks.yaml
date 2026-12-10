@@ -23,6 +23,10 @@ spec:
       kind: ExternalSecret
       name: pr-reviewer-ids
       namespace: *ns
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: pr-reviewer-webhook
+      namespace: *ns
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -31,7 +35,7 @@ metadata:
   namespace: &ns pr-reviewer
   labels:
     app.kubernetes.io/name: pr-reviewer
-    substitution.flux.home.arpa/disabled: "true" # The app needs only its public GitHub App IDs.
+    substitution.flux.home.arpa/disabled: "true" # The app needs only its public GitHub App IDs and DNS names.
 spec:
   targetNamespace: *ns
   commonMetadata:
