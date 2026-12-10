@@ -1,0 +1,25 @@
+---
+# yaml-language-server: $schema=https://kube-schemas.pages.dev/gateway.networking.k8s.io/httproute_v1.json
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: konflate-webhook
+  namespace: konflate
+  annotations:
+    external-dns.alpha.kubernetes.io/target: "${DNS_MAIN_CF}"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "true"
+spec:
+  parentRefs:
+    - name: envoy-external
+      namespace: ingress
+      sectionName: external # no hostname restriction; short/long-domain certs (assumption: host is a ${DNS_MAIN} subdomain)
+  hostnames:
+    - "${APP_DNS_KONFLATE_WEBHOOK}"
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /hooks # expose only the webhook endpoint; UI stays internal
+      backendRefs:
+        - name: konflate
+          port: 8080
