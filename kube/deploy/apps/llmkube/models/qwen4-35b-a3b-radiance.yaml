@@ -176,10 +176,11 @@ spec:
     readOnlyRootFilesystem: true
     allowPrivilegeEscalation: false
     capabilities:
-      drop:
-        - ALL
+      drop: [ALL]
+      add: [IPC_LOCK]
     seccompProfile:
-      type: RuntimeDefault
+      type: Localhost
+      localhostProfile: radiance/deploy/compose/seccomp-radiance.json
 ---
 apiVersion: v1
 kind: ConfigMap
