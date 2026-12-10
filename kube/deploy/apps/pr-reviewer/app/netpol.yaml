@@ -44,10 +44,8 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
-    - toFQDNs:
+    - toFQDNs: # The worker reads the GitHub API only.
         - matchName: api.github.com
-        - matchName: github.com
-        - matchPattern: "*.githubusercontent.com"
       toPorts:
         - ports:
             - port: "443"

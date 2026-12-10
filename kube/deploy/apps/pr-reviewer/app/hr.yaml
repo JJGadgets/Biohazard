@@ -5,8 +5,6 @@ metadata:
   name: pr-reviewer
   namespace: pr-reviewer
 spec:
-  interval: 5m
-  timeout: 15m
   chart:
     spec:
       chart: ./deploy/charts/pr-reviewer
@@ -44,6 +42,7 @@ spec:
               args: []
               namespace: pr-reviewer
               service-account: pr-reviewer-worker
+              runtime-class-name: gvisor # Worker Jobs run under gvisor, like the controller.
               ttl-seconds-after-finished: 1800
               resources:
                 requests:
@@ -100,7 +99,7 @@ spec:
         dashboard: false
 
       defaultPodOptions:
-        automountServiceAccountToken: false
+        automountServiceAccountToken: true # The controller needs the token to create worker Jobs.
         enableServiceLinks: false
         runtimeClassName: gvisor
         dnsConfig:
