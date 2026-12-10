@@ -13,6 +13,10 @@ spec:
   path: ./kube/deploy/apps/konflate/app
   components:
     - ../../../core/flux-system/alerts/template/
+    - ../../../core/ingress/envoy-gateway/forward-auth/
   dependsOn:
     - name: crds
       namespace: flux-system
+  postBuild:
+    substitute:
+      AUTH_ROUTE: konflate # name of the chart-rendered UI route; forward-auth protects it
