@@ -24,13 +24,10 @@ spec:
         model-key: '{{ .MODEL_API_KEY }}'
         dsn: '{{ .POSTGRES_DSN }}'
 ---
-# Identifiers are not credentials. A distinct Secret provides just these
-# values to Flux postBuild, so sensitive PEM/DSN/API-key values cannot be
-# inadvertently substituted into rendered HelmRelease manifests.
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
-  name: pr-reviewer-ids
+  name: pr-reviewer-ids # This Secret holds IDs, not credentials.
   namespace: pr-reviewer
 spec:
   refreshInterval: 1h

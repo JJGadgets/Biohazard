@@ -11,10 +11,7 @@ spec:
       app.kubernetes.io/instance: pr-reviewer
   ingress: []
   egress:
-    # The controller needs GitHub App reads/writes and fetches PR sources.
-    # The shared labelled policies independently permit pg-home and the
-    # Kubernetes API only for the controller's opt-in pod labels.
-    - toFQDNs:
+    - toFQDNs: # Allow only the GitHub API and clone hosts.
         - matchName: api.github.com
         - matchName: github.com
         - matchPattern: "*.githubusercontent.com"
@@ -29,9 +26,7 @@ metadata:
   name: pr-reviewer-worker
   namespace: pr-reviewer
 spec:
-  # The upstream Kubernetes executor hardcodes this label on Job pods;
-  # it does not copy chart controller labels onto the worker.
-  endpointSelector:
+  endpointSelector: # The executor stamps this label on every worker Job pod.
     matchLabels:
       app.kubernetes.io/managed-by: pr-reviewer-action
   ingress: []

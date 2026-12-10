@@ -13,12 +13,10 @@ spec:
     requests:
       storage: 1Gi
 ---
-# Controller and ephemeral worker Jobs may run on different nodes.
-# Both must see the same paths; use a shared CephFS RWX claim.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: pr-reviewer-runs
+  name: pr-reviewer-runs # Controller and worker pods share this claim.
   namespace: pr-reviewer
   annotations:
     kustomize.toolkit.fluxcd.io/prune: disabled

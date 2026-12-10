@@ -73,9 +73,7 @@ spec:
         name: pr-reviewer-secrets
         key: dsn
 
-      # Outbound-only GitHub reconciliation. NO webhook receiver, Service,
-      # HTTPRoute, external load balancer, or GitHub ARC runner required.
-      webhook:
+      webhook: # The controller polls GitHub instead of listening.
         enabled: false
       reconcile:
         enabled: true
@@ -177,10 +175,7 @@ spec:
       volumeClaims: []
       ttlSecondsAfterFinished: 1800
 
-    # The upstream generic NetworkPolicy permits arbitrary HTTPS egress
-    # and omits this cluster's internal HTTP model port. Replace it with
-    # explicit namespace-scoped Cilium policies below.
-    networkPolicy:
+    networkPolicy: # The Cilium policies in netpol.yaml replace the chart policy.
       enabled: false
     serviceMonitor:
       enabled: false

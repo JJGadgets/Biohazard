@@ -18,16 +18,19 @@ accept public GitHub webhooks, or publish any `llmkube-router` endpoint.
    service DNS and port 8080, permitted by the matching Cilium egress and
    router ingress policies. There is no external Gateway, ingress, Service,
    or NodePort for the reviewer or llmkube-router.
-4. GitHub API/clone egress uses a short FQDN allowlist over TLS. The
-   controller additionally reaches the Kubernetes API and `pg-home`
-   through the existing opt-in cluster policies. DNS follows the cluster's
-   default Cilium DNS policy. No broad Internet egress label is assigned.
+4. GitHub egress uses a short FQDN allowlist over TLS: the controller
+   reaches the GitHub API and clone FQDNs; worker Jobs reach the GitHub API
+   only, because clone and publish stay controller-side. The controller
+   additionally reaches the Kubernetes API and `pg-home` through the
+   existing opt-in cluster policies. DNS follows the cluster's default
+   Cilium DNS policy. No broad Internet egress label is assigned.
 
-**Security limitation:** The upstream executor does not expose a
-`runtimeClassName` setting for worker Jobs. The controller uses gVisor;
-worker Jobs use upstream nonroot/seccomp/readonly-rootfs restrictions and
-PSS `restricted` in this dedicated namespace. The pinned images are
-**linux/amd64-only**; don't schedule this workload on ARM nodes.
+**Security note:** The executor pins worker Jobs to a `runtimeClassName`
+via the profile's `runtime-class-name` setting (#1422); this deployment sets
+gVisor, matching the controller. Worker Jobs also use upstream
+nonroot/seccomp/readonly-rootfs restrictions and PSS `restricted` in this
+dedicated namespace. The pinned images are **linux/amd64-only**; don't
+schedule this workload on ARM nodes.
 
 ## Versions and provenance
 
@@ -79,6 +82,17 @@ on 2026-11-18. The controller and worker digests are recorded in
 The reviewer refuses to start if required credentials, configuration, or DB
 access are unavailable. Deployment is incomplete until the prerequisites
 are fulfilled; no credential or numeric GitHub App ID is fabricated here.
+
+## Storage
+
+The app defines three inline PVCs in `app/pvc.yaml` instead of a separate
+VolSync-backed PVC Kustomization. `pr-reviewer-state` holds durable state on
+`block` (RWO). `pr-reviewer-runs` and `pr-reviewer-workspace` hold shared run
+and cache data on `file` (RWX), and both are regenerable from GitHub. These
+StorageClasses match `.agents/storage.md`. All three claims carry
+`kustomize.toolkit.fluxcd.io/prune: disabled`. Adding VolSync backup for
+`pr-reviewer-state` through a separate PVC Kustomization is a deliberate
+follow-up candidate, not part of this PR, to keep the change in scope.
 
 ## Network / operations
 
