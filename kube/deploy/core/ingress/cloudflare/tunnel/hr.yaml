@@ -71,7 +71,14 @@ spec:
                 service: http://default-backend.ingress.svc.cluster.local:80
 
               - hostname: "${APP_DNS_FLUX_WEBHOOK}"
-                service: "http://webhook-receiver.flux-system.svc.cluster.local:80"
+                service: "https://envoy-external.ingress.svc.cluster.local:443"
+                originRequest:
+                  originServerName: "${APP_DNS_FLUX_WEBHOOK}"
+
+              - hostname: "${APP_DNS_KONFLATE_WEBHOOK}"
+                service: "https://envoy-external.ingress.svc.cluster.local:443"
+                originRequest:
+                  originServerName: "${APP_DNS_KONFLATE_WEBHOOK}"
 
               - hostname: "${APP_DNS_PIPED_BACKEND}"
                 path: "^/webhooks"

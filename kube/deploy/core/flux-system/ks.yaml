@@ -9,7 +9,8 @@ spec:
   dependsOn:
     - name: 1-core-ingress-cloudflare-tunnel
     - name: 1-core-dns-external-dns-app
-    - name: 1-core-ingress-nginx-app
+    - name: envoy-gateway-gateways
+      namespace: ingress
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
