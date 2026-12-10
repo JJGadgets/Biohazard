@@ -1,4 +1,5 @@
 ---
+# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/model_v1alpha1.json
 # Qwen3.8-Flash-Next : the complete 92 GB GGUF includes the SSD-backed
 # PLE/n-gram table. Strata prepares its smaller native pack separately in /data.
 apiVersion: inference.llmkube.dev/v1alpha1
@@ -12,10 +13,14 @@ spec:
   source: hf://agentionai/Qwen3.8-Flash-Next-Gyro-GGUF@257c95704b87e99d12e4b1cbd65794837009d587
   files:
     - Qwen3.8-Flash-Next-Gyro-M-TQ2_0.gguf
+    # - Qwen3.8-Flash-Next-Gyro-M-TQ2_0-noPLE.gguf
+    # # - Qwen3.8-Flash-Next-Gyro-L-TQ3_0-noPLE.gguf
+    # - https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/resolve/f5d175de2cf7f720d45d6064019a81fcf056e986/engram/Qwen3.8-Flash-Next-engram-Q8_0.gguf_file
     - mtp-Qwen3.8-Flash-Next-draft.gguf
   mmproj: mmproj-F16.gguf
   format: gguf
   quantization: Gyro-M-TQ2_0
+  reclaimPolicy: Delete
   prefetchNodeSelector:
     kubernetes.io/hostname: sinon
   prefetchTolerations:
@@ -67,7 +72,7 @@ spec:
   resources:
     gpu: 1
     cpu: "10m"
-    memory: 20Gi
+    memory: 24Gi
     memoryLimit: 99Gi
     # Deliberately high memoryLimit: Strata sizes host expert residency against
     # MemAvailable, and upstream warns a cgroup limit can cause false-fit OOMs.
@@ -86,11 +91,11 @@ spec:
     - name: MODEL_PATH
       value: "$(LLMKUBE_MODEL_DIR)"
     - name: CONTEXT
-      value: "180000"
+      value: "200000"
     - name: PARALLEL
-      value: "1"
+      value: "4"
     - name: VISION
-      value: "off" # or "cpu" # Preserve VRAM for 180K context/expert cache.
+      value: "cpu" # or "cpu" # Preserve VRAM for 180K context/expert cache.
     - name: KV
       value: int8 # 8-bit integer KV. Strata does not currently implement FP8 KV.
     - name: GPU
@@ -102,7 +107,7 @@ spec:
     - name: TUNE
       value: quick # One-time, retained on /data across model swaps.
     - name: STRATA_PLE_AUTO_RAM
-      value: "1" # Always stream the 28.8 GB PLE table from local SSD.
+      value: "1" # stream the 28.8 GB PLE table from local SSD.
     - name: STRATA_RESIDENT_HEADROOM_GIB
       value: "8" # Avoid consuming the host's remaining 32 GB RAM.
     # - name: PRESET
@@ -113,10 +118,14 @@ spec:
       value: none
     - name: STRATA_ALLOWED_HOSTS
       value: "llmkube,${APP_DNS_LLMKUBE:=llmkube},qwen3-8-flash-next-strata,qwen3-8-flash-next-strata.llmkube.svc,qwen3-8-flash-next-strata.llmkube.svc.cluster.local,qwen3.8-flash-next-strata,qwen3.8-flash-next-strata.llmkube.svc.cluster.local"
+    - name: STRATA_SET
+      value: >
+        reasoning-effort=medium
+      #   ple-gguf=$(LLMKUBE_MODEL_DIR)/engram/Qwen3.8-Flash-Next-PLE-Q8_0.gguf"
   args:
     - run
     - --draft-model
-    - /models/a27213d0a2171c21/mtp-Qwen3.8-Flash-Next-draft.gguf
+    - "$(LLMKUBE_MODEL_DIR)/mtp-Qwen3.8-Flash-Next-draft.gguf"
   extraVolumes:
     - name: strata-data
       persistentVolumeClaim:

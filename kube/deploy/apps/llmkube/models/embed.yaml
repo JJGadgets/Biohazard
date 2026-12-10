@@ -33,12 +33,13 @@ metadata:
   name: qwen3-embedding-0.6b
   namespace: llmkube
 spec:
+  replicas: 1
   podLabels:
     prom.home.arpa/kps: allow
   modelRef: qwen3-embedding-0.6b
   runtime: llamacpp
   mode: embedding
-  image: ghcr.io/ggml-org/llama.cpp:server-cuda12@sha256:ae96e52f8b2106ea82bad786ee2d08bb9b0a8c93403df9c27ae1bf065a118089
+  image: ghcr.io/ggml-org/llama.cpp:server-cuda12@sha256:69767ed034dd325226b3981e1ee5a4a54b74cc7de838b1142afc72eda444c061
   nodeSelector:
     kubernetes.io/hostname: sinon
   tolerations:
@@ -161,12 +162,13 @@ metadata:
   name: qwen3-embedding-4b
   namespace: llmkube
 spec:
+  replicas: 1
   podLabels:
     prom.home.arpa/kps: allow
   modelRef: qwen3-embedding-4b
   runtime: llamacpp
   mode: embedding
-  image: ghcr.io/ggml-org/llama.cpp:server-cuda12@sha256:ae96e52f8b2106ea82bad786ee2d08bb9b0a8c93403df9c27ae1bf065a118089
+  image: ghcr.io/ggml-org/llama.cpp:server-cuda12@sha256:69767ed034dd325226b3981e1ee5a4a54b74cc7de838b1142afc72eda444c061
   nodeSelector:
     kubernetes.io/hostname: sinon
   tolerations:

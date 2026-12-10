@@ -15,15 +15,28 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
+  name: llmkube-model-cache
+  namespace: llmkube
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-xfs
+  resources:
+    requests:
+      storage: 300Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
   name: llmkube-templates
   namespace: llmkube
 spec:
   accessModes:
     - ReadWriteOnce
-  storageClassName: local
+  storageClassName: local-xfs
   resources:
     requests:
-      storage: 1Mi
+      storage: 1Gi
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -117,25 +130,25 @@ spec:
   timeout:
     http:
       requestTimeout: "0s"
----
-# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/modelpool_v1alpha1.json
-apiVersion: inference.llmkube.dev/v1alpha1
-kind: ModelPool
-metadata:
-  name: sinon-embed
-  namespace: llmkube
-spec:
-  nodeSelector:
-    kubernetes.io/hostname: sinon
-  gpu: 1
-  swapPolicy: sticky
-  default: qwen3-embedding-4b
-  swapBudget: 900s
-  members:
-    - inferenceServiceRef:
-        name: qwen3-embedding-4b
-    - inferenceServiceRef:
-        name: qwen3-embedding-0.6b
+# ---
+# # yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/modelpool_v1alpha1.json
+# apiVersion: inference.llmkube.dev/v1alpha1
+# kind: ModelPool
+# metadata:
+#   name: sinon-embed
+#   namespace: llmkube
+# spec:
+#   nodeSelector:
+#     kubernetes.io/hostname: sinon
+#   gpu: 1
+#   swapPolicy: sticky
+#   default: qwen3-embedding-4b
+#   swapBudget: 900s
+#   members:
+#     - inferenceServiceRef:
+#         name: qwen3-embedding-4b
+#     - inferenceServiceRef:
+#         name: qwen3-embedding-0.6b
 # ---
 # # yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/modelpool_v1alpha1.json
 # apiVersion: inference.llmkube.dev/v1alpha1
@@ -180,13 +193,15 @@ spec:
     kubernetes.io/hostname: sinon
   gpu: 1
   swapPolicy: sticky
-  default: qwen3.8-27b-pro-radiance
+  default: qwen3.8-27b-radiance
   swapBudget: 900s
   members:
     - inferenceServiceRef:
-        name: qwen3.8-27b-radiance
+        name: qwen4-35b-a3b-radiance
     - inferenceServiceRef:
-        name: qwen3.8-27b-pro-radiance
+        name: qwen3.8-27b-radiance
+    # - inferenceServiceRef:
+    #     name: qwen3.8-27b-pro-radiance
     - inferenceServiceRef:
         name: qwen3.8-27b-context-radiance
     # - inferenceServiceRef:
@@ -210,14 +225,22 @@ spec:
   defaultRouteStrategy: BackendNameMatch
   defaultRoute: qwen3-8-27b-radiance
   backends:
+    - name: kokoro
+      displayName: kokoro
+      inferenceServiceRef:
+        name: kokoro-82m
+    - name: qwen4-35b-a3b-radiance
+      displayName: qwen4-35b-a3b
+      inferenceServiceRef:
+        name: qwen4-35b-a3b-radiance
     - name: qwen3-8-27b-radiance
       displayName: qwen3.8-27b
       inferenceServiceRef:
         name: qwen3.8-27b-radiance
-    - name: qwen3-8-27b-pro-radiance
-      displayName: qwen3.8-27b-pro
-      inferenceServiceRef:
-        name: qwen3.8-27b-pro-radiance
+    # - name: qwen3-8-27b-pro-radiance
+    #   displayName: qwen3.8-27b-pro
+    #   inferenceServiceRef:
+    #     name: qwen3.8-27b-pro-radiance
     - name: qwen3-8-27b-context-radiance
       displayName: qwen3.8-27b-context
       inferenceServiceRef:
@@ -270,30 +293,43 @@ spec:
       displayName: qwen3-reranker-0.6b
       inferenceServiceRef:
         name: qwen3-reranker-0.6b
+    - name: qwen3-tts-12hz-1-7b
+      displayName: qwen3-tts-12hz-1.7b
+      inferenceServiceRef:
+        name: qwen3-tts-12hz-1.7b
     - name: apple-foundation-model-3-core-advanced
       external:
         model: system
         provider: openai
         url: http://silverhawk.internal:1976
   rules:
+    - name: qwen4-35b-a3b
+      match:
+        models:
+          - qwen4-35b-a3b
+      route:
+        backends:
+          - qwen4-35b-a3b-radiance
+        poolActivation: Wait
     - name: qwen3-8-27b
       match:
         models:
           - qwen3.8-27b
-      route:
-        backends:
-          - qwen3-8-27b-radiance
-          - qwen3-8-27b-pro-radiance
-          - qwen3-8-27b-context-radiance
-        poolActivation: IfIdle
-    - name: qwen3-8-27b-pro
-      match:
-        models:
           - qwen3.8-27b-pro
       route:
         backends:
-          - qwen3-8-27b-pro-radiance
-        poolActivation: Wait
+          - qwen3-8-27b-radiance
+          # - qwen3-8-27b-pro-radiance
+          - qwen3-8-27b-context-radiance
+        poolActivation: IfIdle
+    # - name: qwen3-8-27b-pro
+    #   match:
+    #     models:
+    #       - qwen3.8-27b-pro
+    #   route:
+    #     backends:
+    #       - qwen3-8-27b-pro-radiance
+    #     poolActivation: Wait
     - name: qwen3-8-27b-context
       match:
         models:
@@ -417,7 +453,7 @@ spec:
           - auto
       route:
         backends:
-          - qwen3-8-27b-pro-radiance
+          # - qwen3-8-27b-pro-radiance
           - qwen3-8-27b-radiance
           - qwen3-8-27b-context-radiance
           - qwen3-8-flash-next-strata
@@ -430,7 +466,7 @@ spec:
           - auto-vision
       route:
         backends:
-          - qwen3-8-27b-pro-radiance
+          # - qwen3-8-27b-pro-radiance
           - qwen3-8-27b-radiance
           - qwen3-8-27b-context-radiance
           # - qwen3-8-flash-next-radiance

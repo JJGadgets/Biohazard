@@ -1,0 +1,115 @@
+---
+apiVersion: inference.llmkube.dev/v1alpha1
+kind: Model
+metadata:
+  name: kokoro-82m
+  namespace: llmkube
+spec:
+  # The image contains the v1.0 weights; the operator must not prefetch them.
+  source: hf://hexgrad/Kokoro-82M@41e5892b9d8b43e56fc560f892312a328a410973
+  files: [kokoro-v1_0.pth]
+  fileSha256:
+    kokoro-v1_0.pth: 496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4
+  format: pytorch
+  prefetch: false
+  hardware:
+    accelerator: cuda
+    gpu:
+      enabled: true
+      vendor: nvidia
+      count: 1
+---
+apiVersion: inference.llmkube.dev/v1alpha1
+kind: InferenceService
+metadata:
+  name: kokoro-82m
+  namespace: llmkube
+spec:
+  podLabels:
+    ai.internal/kokoro: "true"
+  modelRef: kokoro-82m
+  runtime: generic
+  stageModel: false
+  image: ghcr.io/remsky/kokoro-fastapi-gpu:v0.10.0-cu126@sha256:f027cfc59d7ae3cb283365248b3177c68d36bc5701c1385783a285262316687b
+  replicas: 1
+  nodeSelector:
+    kubernetes.io/hostname: sinon
+  tolerations:
+    - key: llm.internal
+      operator: Exists
+      effect: NoSchedule
+  containerPort: 8880
+  endpoint:
+    port: 8880
+    path: /v1/audio/speech
+    type: ClusterIP
+  resources:
+    gpu: 1
+    cpu: "10m"
+    memory: 200Mi
+    memoryLimit: 2Gi
+  env:
+    - name: DOWNLOAD_MODEL
+      value: "false"
+    - name: DEVICE_TYPE
+      value: cuda
+    - name: TEMP_FILE_DIR
+      value: /tmp/kokoro
+    - name: API_LOG_LEVEL
+      value: WARNING
+    - name: ENABLE_WEB_PLAYER
+      value: "false"
+    - name: NVIDIA_DRIVER_CAPABILITIES
+      value: compute,utility
+    - name: HF_HUB_OFFLINE
+      value: "1"
+    - name: HOME
+      value: /tmp
+    - name: XDG_CACHE_HOME
+      value: /tmp
+    - name: CUDA_CACHE_PATH
+      value: /tmp/.nv
+    - name: MALLOC_ARENA_MAX
+      value: "2"
+    - name: MALLOC_TRIM_THRESHOLD_
+      value: "131072"
+    - name: OMP_NUM_THREADS
+      value: "1"
+    - name: MKL_NUM_THREADS
+      value: "1"
+    - name: OPENBLAS_NUM_THREADS
+      value: "1"
+    - name: TOKENIZERS_PARALLELISM
+      value: "false"
+  probeOverrides:
+    startup:
+      httpGet: {path: /health, port: 8880}
+      periodSeconds: 10
+      failureThreshold: 90
+    readiness:
+      httpGet: {path: /health, port: 8880}
+      periodSeconds: 10
+    liveness:
+      httpGet: {path: /health, port: 8880}
+      periodSeconds: 30
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: ${APP_UID_LLMKUBE:=65536}
+    runAsGroup: ${APP_UID_LLMKUBE:=65536}
+    fsGroup: ${APP_UID_LLMKUBE:=65536}
+    seccompProfile: {type: RuntimeDefault}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: ${APP_UID_LLMKUBE:=65536}
+    runAsGroup: ${APP_UID_LLMKUBE:=65536}
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+    seccompProfile: {type: RuntimeDefault}
+  extraVolumes:
+    - name: tmp
+      emptyDir: {}
+  extraVolumeMounts:
+    - name: tmp
+      mountPath: /tmp

@@ -47,7 +47,23 @@
   "kustomize": {
     "managerFilePatterns": ["/^kube/.+\\.ya?ml$/"]
   },
+  "customDatasources": {
+    "gvisor-bundle": {
+      "defaultRegistryUrlTemplate": "https://api.github.com/repos/google/gvisor/releases?per_page=30",
+      "format": "json",
+      "transformTemplates": ["{\"releases\": [$map($[draft = false and prerelease = false and $match(tag_name, /^release-[0-9]{8}\\.[0-9]+$/) and tag_name != \"release-20261123.1\"], function($r) {($x := $r.assets[name = \"gvisor-x86_64.tar.bz2\" and $match(digest, /^sha256:[0-9a-f]{64}$/)]; $a := $r.assets[name = \"gvisor-aarch64.tar.bz2\" and $match(digest, /^sha256:[0-9a-f]{64}$/)]; $count($x) = 1 and $count($a) = 1 ? {\"version\": $substringAfter($r.tag_name, \"release-\") & \"-\" & $substringAfter($x.digest, \"sha256:\") & \"-\" & $substringAfter($a.digest, \"sha256:\")} : undefined)})]}"]
+    }
+  },
   "customManagers": [
+    {
+      "description": ["Update the gVisor release and both archive hashes atomically"],
+      "customType": "regex",
+      "managerFilePatterns": ["/^kube/deploy/core/runtime/gvisor/app/release\\.conf$/"],
+      "matchStrings": ["bundle=(?<currentValue>[0-9]{8}\\.[0-9]+-[a-f0-9]{64}-[a-f0-9]{64})"],
+      "depNameTemplate": "gvisor",
+      "datasourceTemplate": "custom.gvisor-bundle",
+      "versioningTemplate": "regex:^(?<major>\\d{8})\\.(?<minor>\\d+)-[a-f0-9]{64}-[a-f0-9]{64}$"
+    },
     {
       "description": ["Process various other dependencies"],
       "customType": "regex",

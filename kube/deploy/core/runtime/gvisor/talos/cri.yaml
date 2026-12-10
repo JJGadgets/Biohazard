@@ -1,0 +1,32 @@
+machine:
+  files:
+    - op: create
+      path: /etc/cri/conf.d/30-gvisor-daemonset.part
+      permissions: 0o644
+      content: |
+        [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc]
+          runtime_type = "io.containerd.runsc.v1"
+          runtime_path = "/var/lib/gvisor/current/containerd-shim-runsc-v1"
+          [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc.options]
+            TypeUrl = "io.containerd.runsc.v1.options"
+            ConfigPath = "/etc/cri/conf.d/gvisor-runsc.toml"
+        [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-kvm]
+          runtime_type = "io.containerd.runsc.v1"
+          runtime_path = "/var/lib/gvisor/current/containerd-shim-runsc-v1"
+          [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-kvm.options]
+            TypeUrl = "io.containerd.runsc.v1.options"
+            ConfigPath = "/etc/cri/conf.d/gvisor-runsc-kvm.toml"
+    - op: create
+      path: /etc/cri/conf.d/gvisor-runsc.toml
+      permissions: 0o644
+      content: |
+        binary_name = "/var/lib/gvisor/current/runsc"
+        [runsc_config]
+          platform = "systrap"
+    - op: create
+      path: /etc/cri/conf.d/gvisor-runsc-kvm.toml
+      permissions: 0o644
+      content: |
+        binary_name = "/var/lib/gvisor/current/runsc"
+        [runsc_config]
+          platform = "kvm"

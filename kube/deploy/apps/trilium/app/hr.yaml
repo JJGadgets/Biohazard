@@ -27,7 +27,7 @@ spec:
           app:
             image: &img
               repository: ghcr.io/triliumnext/trilium
-              tag: v0.107.0@sha256:739ba0f0488f506549f7c21dc9e792decd99382cc759f01d5ec1abba32e87da8
+              tag: v0.108.0@sha256:2d4031c311d6395efddd29a006f2c4fab6b785aea35773ad0357d74c5fe90c43
             command: ["node", "./main.mjs"]
             env: &env
               TZ: "${CONFIG_TZ}"
@@ -53,7 +53,7 @@ spec:
                 cpu: "10m"
               limits:
                 # cpu: "4"
-                memory: "200Mi"
+                memory: "500Mi"
             ports:
               - name: http
                 containerPort: *http

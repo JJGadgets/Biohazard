@@ -1,0 +1,249 @@
+---
+# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/model_v1alpha1.json
+apiVersion: inference.llmkube.dev/v1alpha1
+kind: Model
+metadata:
+  name: qwen4-35b-a3b-iqr-v4-davetha-radiance
+  namespace: llmkube
+spec:
+  source: hf://davetha/Qwen4-35B-A3B-Radiance-IQ4R-V4-DFlash2@7cec5d629cdc6d933266bef30302212e95e1ba53
+  files:
+    - qwen4-35b-a3b-iq4r-v4-df2.rad
+  format: custom
+  quantization: IQ4R-V4
+  reclaimPolicy: Delete
+  # prefetch: true
+  prefetchNodeSelector:
+    kubernetes.io/hostname: sinon
+  prefetchTolerations:
+    - key: llm.internal
+      operator: Exists
+      effect: NoSchedule
+  hardware:
+    accelerator: rocm
+    gpu:
+      enabled: true
+      vendor: amd
+      count: 1
+      # DRA owns placement; the existing claim can be shared within llmkube.
+      resourceClaims:
+        - name: gpu
+          resourceClaimName: r9700
+---
+# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/model_v1alpha1.json
+apiVersion: inference.llmkube.dev/v1alpha1
+kind: Model
+metadata:
+  name: qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance
+  namespace: llmkube
+spec:
+  source: hf://StillDeadcode/qwen4-35b-a3b-iqr-v4@d9d4be884da6da7b7b80cdc77fd3de6c38202bee
+  files:
+    - qwen4-35b-a3b-iq4r-v4-df2.rad
+  format: custom
+  quantization: IQ4R-V4
+  reclaimPolicy: Delete
+  prefetch: true
+  prefetchNodeSelector:
+    kubernetes.io/hostname: sinon
+  prefetchTolerations:
+    - key: llm.internal
+      operator: Exists
+      effect: NoSchedule
+  hardware:
+    accelerator: rocm
+    gpu:
+      enabled: true
+      vendor: amd
+      count: 1
+      # DRA owns placement; the existing claim can be shared within llmkube.
+      resourceClaims:
+        - name: gpu
+          resourceClaimName: r9700
+---
+# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/inferenceservice_v1alpha1.json
+apiVersion: inference.llmkube.dev/v1alpha1
+kind: InferenceService
+metadata:
+  name: qwen4-35b-a3b-radiance
+  namespace: llmkube
+  annotations:
+    inference.llmkube.dev/idle-metric: "radiance:http_queue_depth"
+    inference.llmkube.dev/idle-metric-threshold: "0"
+    inference.llmkube.dev/idle-metric-path: "/metrics"
+spec:
+  podLabels:
+    prom.home.arpa/kps: allow
+    ingress.home.arpa/envoy-internal: allow
+  podAnnotations:
+    fluentbit.io/parser: "logfmt"
+  modelRef: qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance
+  runtime: generic
+  # Standalone Radiance (not vLLM or vllm-radiance), pinned to linux/amd64.
+  # image: docker.io/stilldeadcode/radiance:2.6.0@sha256:b613c28243102b0f748582cd52a9bdac086789f50e0d5ff370016fd152a39c4e
+  image: ghcr.io/jjgadgets/radiance:llm-as-embeddings@sha256:5214f2d0ca62513393043570ef4e7f7dac025d41f292a7902bee6c8e6b244dde
+  nodeSelector:
+    kubernetes.io/hostname: sinon
+  tolerations:
+    - key: llm.internal
+      operator: Exists
+      effect: NoSchedule
+  endpoint:
+    port: 8000
+    type: ClusterIP
+  modelCache:
+    claimName: llmkube-model-cache
+    prefetch: true
+  stageModel: true
+  resources:
+    gpu: 1
+    cpu: "2"
+    memory: 24Gi
+    memoryLimit: 24Gi
+  parallelSlots: 10
+  startupTimeout: 45m
+  # Roll only when vllm:num_requests_running is 0, else after 15 min.
+  rolloutPolicy:
+    waitForIdle: true
+    idleTimeoutSeconds: 900
+  # Unlike vLLM, generic runtimes take spec.args verbatim, not extraArgs.
+  args:
+    - --config
+    - /config/config.yaml
+  env:
+    - name: TZ
+      value: Asia/Singapore
+    - name: HOME
+      value: /tmp
+    - name: XDG_CACHE_HOME
+      value: /tmp
+    - name: HF_HUB_OFFLINE
+      value: "1"
+    - name: TMPDIR
+      value: /tmp
+  extraVolumes:
+    - name: chat-template
+      persistentVolumeClaim:
+        claimName: llmkube-templates
+        readOnly: true
+    - name: tmp
+      emptyDir:
+        sizeLimit: 1Gi
+    - name: config
+      configMap:
+        name: qwen4-35b-a3b-radiance
+  extraVolumeMounts:
+    - name: chat-template
+      mountPath: /chat-template
+      readOnly: true
+    - name: tmp
+      mountPath: /tmp
+    - name: config
+      subPath: config.yaml
+      mountPath: /config/config.yaml
+  probeOverrides:
+    startup:
+      httpGet:
+        path: /health
+        port: 8000
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 270
+    readiness:
+      httpGet:
+        path: /health
+        port: 8000
+      periodSeconds: 10
+      timeoutSeconds: 5
+    liveness:
+      httpGet:
+        path: /health
+        port: 8000
+      periodSeconds: 30
+      timeoutSeconds: 5
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: ${APP_UID_LLMKUBE:=65536}
+    runAsGroup: ${APP_UID_LLMKUBE:=65536}
+    fsGroup: ${APP_UID_LLMKUBE:=65536}
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: ${APP_UID_LLMKUBE:=65536}
+    runAsGroup: ${APP_UID_LLMKUBE:=65536}
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: RuntimeDefault
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: qwen4-35b-a3b-radiance
+  namespace: llmkube
+data:
+  config.yaml: |
+    server:
+      # live: true
+      host: 0.0.0.0
+      port: 8000
+      no-cors: true
+    memory:
+      gpu-headroom-mib: 24
+      host-mib: 22528 # 22GB
+    models:
+      qwen4-35b-a3b-radiance: &27b
+        model: /models/babf2534c68650f1/qwen4-35b-a3b-iq4r-v4-df2.rad
+        llm-embeddings: true
+        embedding-prompt-eol: default
+        tp: 1
+        max-model-len: 850100
+        max-num-seqs: 10
+        kv-cache-dtype: i8
+        num-speculative-tokens: auto
+        draft-window: adaptive
+        embedding-placement: ram
+        vision-tower-placement: ram
+        ngram-placement: disk
+        # override-chat-template: /chat-template/ffba7aa4ee3093e1/chat_template.jinja
+        chat-template-kwargs: {"preserve_thinking":true}
+        temp: 1.0
+        top-k: 20
+        top-p: 0.95
+        min-p: 0.0
+        presence-penalty: 0.0
+        repetition-penalty: 1.0
+        reasoning-effort: high
+        mm-max-patches: 16384
+        image-min-pixels: 65536
+        image-max-pixels: 4194304
+        video-min-pixels: 4096
+        video-max-pixels: 100663296
+        video-fps: 2
+        video-min-frames: 4
+        video-max-frames: 128
+        video-max-frame-tokens: 768
+        max-source-pixels: 67108864
+        prefix-cache-mib: 14336
+        prefix-cache-ttl: 0
+---
+# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/gateway.networking.k8s.io/httproute_v1.json
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: radiance
+  namespace: llmkube
+spec:
+  hostnames: ["${APP_DNS_RADIANCE:=radiance}"]
+  parentRefs:
+    - name: envoy-internal
+      namespace: ingress
+  rules:
+    - backendRefs:
+        - name: qwen4-35b-a3b-radiance
+          port: 8000

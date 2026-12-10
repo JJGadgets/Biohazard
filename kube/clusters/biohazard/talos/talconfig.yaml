@@ -109,8 +109,6 @@ nodes:
             - siderolabs/nfsrahead
             - siderolabs/lldpd
             - siderolabs/kata-containers
-            - siderolabs/gvisor
-            - siderolabs/gvisor-debug
             - siderolabs/intel-ucode
             - siderolabs/i915
             - siderolabs/mei # Intel 12 gen & newer
@@ -210,8 +208,6 @@ nodes:
             - siderolabs/iscsi-tools
             - siderolabs/lldpd
             - siderolabs/kata-containers
-            - siderolabs/gvisor
-            - siderolabs/gvisor-debug
             - siderolabs/intel-ucode
             - siderolabs/i915
             - siderolabs/intel-ice-firmware
@@ -236,6 +232,7 @@ nodes:
             devices.virtual.powercap.intel-rapl.intel-rapl:0.constraint_2_power_limit_uw: "85000000"
 
 patches:
+  - "@../../../deploy/core/runtime/gvisor/talos/cri.yaml"
   # set all disks to no scheduler
   - |-
     machine:

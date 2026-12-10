@@ -112,6 +112,18 @@ spec:
         - matchLabels:
             io.kubernetes.pod.namespace: llmkube
             inference.llmkube.dev/runtime: generic
+          matchExpressions:
+            - key: ai.internal/kokoro
+              operator: NotIn
+              values: ["true"]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: llmkube
+            ai.internal/kokoro: "true"
+      toPorts:
+        - ports:
+            - port: "8880"
+              protocol: TCP
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: llmkube
@@ -189,6 +201,9 @@ spec:
           - llamacpp
           - generic
           - vllm
+      - key: ai.internal/kokoro
+        operator: NotIn
+        values: ["true"]
   ingress:
     # Inference requests use plain L4 policy so Cilium Envoy cannot interfere
     # with long-running HTTP requests, streaming, or application timeouts.
@@ -223,4 +238,24 @@ spec:
             http:
               - method: GET
                 path: "^/metrics$"
+  egress: []
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: llmkube-kokoro
+  namespace: llmkube
+spec:
+  endpointSelector:
+    matchLabels:
+      ai.internal/kokoro: "true"
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: llmkube
+            inference.llmkube.dev/model-router: llmkube-router
+      toPorts:
+        - ports:
+            - port: "8880"
+              protocol: TCP
   egress: []

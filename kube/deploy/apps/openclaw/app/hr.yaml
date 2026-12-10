@@ -140,6 +140,13 @@ spec:
             workingDir: *pvc
             securityContext: *sc
             probes: *probes
+          codex:
+            image: *img
+            command: ["/home/linuxbrew/.linuxbrew/bin/codex", "remote-control", "--no-daemon"]
+            env: *env
+            envFrom: *envFrom
+            workingDir: *pvc
+            securityContext: *sc
         serviceAccount:
           identifier: app
         initContainers:
@@ -189,7 +196,31 @@ spec:
             sectionName: internal
         # NOTE: `manifest.webmanifest must be excluded as unauth on authentik forward auth provider for PWA install to work`
         rules:
-          - backendRefs:
+          - matches:
+              - path:
+                  type: PathPrefix
+                  value: /
+            backendRefs:
+              - identifier: app
+                port: http
+      node: &route
+        hostnames: ["${APP_DNS_OPENCLAW_NODE:=openclaw-node}"]
+        parentRefs:
+          - name: envoy-internal
+            namespace: ingress
+            sectionName: internal
+        # NOTE: `manifest.webmanifest must be excluded as unauth on authentik forward auth provider for PWA install to work`
+        rules:
+          - matches:
+              - method: GET
+                path:
+                  type: Exact
+                  value: /
+                headers:
+                  - type: Exact
+                    name: Upgrade
+                    value: websocket
+            backendRefs:
               - identifier: app
                 port: http
       opencode:
@@ -220,8 +251,26 @@ spec:
         globalMounts:
           - subPath: data
             path: *pvc
-          - subPath: qwen-code-workspace # need the mkdir
-            path: "/home/openclaw/qwen-code-workspace" # work around my ~ bare git repo resulting in nested workspace
+        advancedMounts:
+          app:
+            app:
+              - subPath: openclaw
+                path: /.openclaw # tmp for migration
+            opencode:
+              - subPath: opencode-share
+                path: /.local/share/opencode
+              - subPath: opencode-state
+                path: /.local/state/opencode
+              - subPath: opencode-home
+                path: /.opencode
+            qwen:
+              - subPath: qwen
+                path: /.qwen
+              - subPath: qwen-code-workspace # need the mkdir
+                path: "/home/openclaw/qwen-code-workspace" # work around my ~ bare git repo resulting in nested workspace
+            codex:
+              - subPath: codex
+                path: /.codex
       misc:
         existingClaim: openclaw-misc
         globalMounts:
