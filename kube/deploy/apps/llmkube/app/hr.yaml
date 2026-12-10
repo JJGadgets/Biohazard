@@ -60,10 +60,10 @@ spec:
     # operator-managed per-service cache provisioning configuration.
     modelCache:
       enabled: true
-      mode: shared
-      existingClaim: llmkube-model-cache
-      # size: 300Gi
-      # storageClass: local-xfs
+      mode: perService
+      # existingClaim: llmkube-model-cache
+      size: 300Gi
+      storageClass: local-xfs
   postRenderers:
     - kustomize:
         patches:
