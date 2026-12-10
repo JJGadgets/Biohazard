@@ -11,7 +11,39 @@ spec:
     - qwen4-35b-a3b-iq4r-v4-df2.rad
   format: custom
   quantization: IQ4R-V4
+  reclaimPolicy: Delete
   # prefetch: true
+  prefetchNodeSelector:
+    kubernetes.io/hostname: sinon
+  prefetchTolerations:
+    - key: llm.internal
+      operator: Exists
+      effect: NoSchedule
+  hardware:
+    accelerator: rocm
+    gpu:
+      enabled: true
+      vendor: amd
+      count: 1
+      # DRA owns placement; the existing claim can be shared within llmkube.
+      resourceClaims:
+        - name: gpu
+          resourceClaimName: r9700
+---
+# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/model_v1alpha1.json
+apiVersion: inference.llmkube.dev/v1alpha1
+kind: Model
+metadata:
+  name: qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance
+  namespace: llmkube
+spec:
+  source: hf://StillDeadcode/qwen4-35b-a3b-iqr-v4@d9d4be884da6da7b7b80cdc77fd3de6c38202bee
+  files:
+    - qwen4-35b-a3b-iq4r-v4-df2.rad
+  format: custom
+  quantization: IQ4R-V4
+  reclaimPolicy: Delete
+  prefetch: true
   prefetchNodeSelector:
     kubernetes.io/hostname: sinon
   prefetchTolerations:
@@ -45,8 +77,7 @@ spec:
     ingress.home.arpa/envoy-internal: allow
   podAnnotations:
     fluentbit.io/parser: "logfmt"
-  # modelRef: qwen4-35b-a3b-swift-m2xfp4-radiance
-  modelRef: qwen4-35b-a3b-iqr-v4-davetha-radiance
+  modelRef: qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance
   runtime: generic
   # Standalone Radiance (not vLLM or vllm-radiance), pinned to linux/amd64.
   # image: docker.io/stilldeadcode/radiance:2.6.0@sha256:b613c28243102b0f748582cd52a9bdac086789f50e0d5ff370016fd152a39c4e
@@ -61,7 +92,7 @@ spec:
     port: 8000
     type: ClusterIP
   modelCache:
-    claimName: llmkube-models
+    claimName: llmkube-model-cache
     prefetch: true
   stageModel: true
   resources:
@@ -169,8 +200,9 @@ data:
       qwen4-35b-a3b-radiance: &27b
         model: /models/fd4598a0a1c985c0/qwen4-35b-a3b-iq4r-v4-df2.rad
         llm-embeddings: true
+        embedding-prompt-eol: default
         tp: 1
-        max-model-len: 900000
+        max-model-len: 900100
         max-num-seqs: 10
         kv-cache-dtype: i8
         num-speculative-tokens: auto
@@ -197,7 +229,7 @@ data:
         video-max-frames: 128
         video-max-frame-tokens: 768
         max-source-pixels: 67108864
-        prefix-cache-mib: 16384
+        prefix-cache-mib: 14336
         prefix-cache-ttl: 0
 ---
 # yaml-language-server: $schema=https://k8s-schemas.home-operations.com/gateway.networking.k8s.io/httproute_v1.json
