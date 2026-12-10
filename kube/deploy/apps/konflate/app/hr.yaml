@@ -13,6 +13,7 @@ spec:
   values:
     config:
       repo: github://JJGadgets/Biohazard
+      restrictEgress: "true" # block private/link-local source fetches at the app level (defense in depth)
       clusterPath: kube # flate renders the Flux tree under kube/
       statusChecks: true # post a commit status per rendered PR head
       statusCheckName: "Flux Diff (kube, kustomization)" # keep the required-check name for automerge
