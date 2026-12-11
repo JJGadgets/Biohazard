@@ -14,6 +14,8 @@ spec:
   values:
     fullnameOverride: renovate-operator # keep stable resource names
     replicaCount: 1
+    crd:
+      mode: template # helm installs the CRDs itself, so there is no unlabelled hook job
     rbac:
       ownNamespaceOnly: true # the operator watches only its own namespace, no ClusterRole
     deployment:
@@ -21,6 +23,8 @@ spec:
         egress.home.arpa/github: allow # the operator mints GitHub App tokens via api.github.com
         ingress.home.arpa/envoy-internal: allow # the UI HTTPRoute attaches to the envoy-internal Gateway
         ingress.home.arpa/envoy-external: allow # the webhook route attaches to the envoy-external Gateway
+        egress.home.arpa/apiserver: allow # API server access for the operator
+        ingress.home.arpa/host: allow # kubelet probes from the node
     config:
       jobTTLSecondsAfterFinished: 86400 # the chart default -1 keeps finished jobs forever
     policy:
