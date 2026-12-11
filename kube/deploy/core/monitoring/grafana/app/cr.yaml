@@ -78,7 +78,7 @@ spec:
                 matchLabels:
                   app: grafana # operator pod template label, not app.kubernetes.io/*
   httpRoute: # operator creates and owns HTTPRoute grafana-httproute in ns monitoring
-    spec:
+    spec: # do not set rules here: the operator base rule already backendRefs grafana-service:3000 on path prefix /
       parentRefs:
         - group: gateway.networking.k8s.io
           kind: Gateway
@@ -87,4 +87,3 @@ spec:
           sectionName: internal # HTTPS/443 listener, allowedRoutes from All
       hostnames:
         - "${APP_DNS_GRAFANA}"
-      # do not set rules here: the operator base rule already backendRefs grafana-service:3000 on path prefix /
