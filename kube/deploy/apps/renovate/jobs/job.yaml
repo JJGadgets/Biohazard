@@ -1,0 +1,60 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mogenius/renovate-operator/7.2.0/charts/renovate-operator/crd/renovate-operator.mogenius.com_renovatejobs.yaml
+apiVersion: renovate-operator.mogenius.com/v1alpha1
+kind: RenovateJob
+metadata:
+  name: jjgadgets
+  namespace: renovate
+  labels:
+    app.kubernetes.io/name: renovate
+spec:
+  schedule: "23 * * * *" # hourly at :23 UTC, same as the old GHA cron
+  discoveryFilters:
+    - "JJGadgets/*" # the same repository filter as the GHA runner
+  provider:
+    name: github # the operator sets RENOVATE_PLATFORM=github and the API endpoint
+  image: ghcr.io/renovatebot/renovate:45.28.5@sha256:17338ec30fbcd96e7f3bd49ce8160672a9dd1ddd7b3217dd5efdad3b718d53b4
+  parallelism: 3 # three executor jobs can run at the same time
+  resources:
+    requests:
+      cpu: "10m" # user requirement: 10m CPU requests
+      memory: "128Mi"
+    limits:
+      memory: "6000Mi" # user requirement: no CPU limit; memory limit matches the 2023 deployment
+  githubAppReference:
+    secretName: tinfoild-github-app
+    appIdSecretKey: APP_ID
+    installationIdSecretKey: INSTALL_ID
+    pemSecretKey: PEM
+  webhook:
+    enabled: true # repository events can trigger a run
+    authentication: # the webhook path is public, so auth is mandatory
+      enabled: true
+      secretRef:
+        name: renovate-webhook-token # the operator checks bearer tokens and X-Hub-Signature-256
+        key: token
+  metadata:
+    labels:
+      egress.home.arpa/github: allow # api.github.com, github.com, ghcr.io, raw.githubusercontent.com
+      egress.home.arpa/internet: allow # package registries (docker hub, ghcr, npm, pypi, ...)
+  extraEnv:
+    - name: LOG_LEVEL
+      value: "debug" # same as GHA; the renovate logger reads this env directly
+    - name: RENOVATE_GIT_AUTHOR
+      value: "tinfoild <367320+tinfoild[bot]@users.noreply.github.com>" # same as GHA GIT_AUTHOR
+    - name: RENOVATE_INHERIT_CONFIG
+      value: "true" # other JJGadgets repos inherit the central config
+    - name: RENOVATE_INHERIT_CONFIG_REPO_NAME
+      value: "JJGadgets/Biohazard"
+    - name: RENOVATE_INHERIT_CONFIG_FILE_NAME
+      value: ".renovaterc.json5"
+    - name: RENOVATE_REQUIRE_CONFIG
+      value: "optional" # run on repos without config
+    - name: RENOVATE_ONBOARDING
+      value: "false"
+    - name: RENOVATE_FORK_PROCESSING
+      value: "enabled" # valid enum value in renovate 45.x
+    - name: RENOVATE_PLATFORM_COMMIT
+      value: "enabled" # canonical 45.x value; the old GHA "true" is coerced with a warning
+    - name: RENOVATE_REPOSITORY_CACHE
+      value: "enabled" # local cache per run; no cross-run persistence

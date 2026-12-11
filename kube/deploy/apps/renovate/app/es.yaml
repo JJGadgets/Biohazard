@@ -1,0 +1,60 @@
+---
+# yaml-language-server: $schema=https://crds.jank.ing/external-secrets.io/externalsecret_v1beta1.json
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: &name tinfoild-github-app
+  namespace: renovate
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: 1p
+  data:
+    - secretKey: APP_ID
+      remoteRef:
+        key: &item "tinfoild - ${CLUSTER_NAME}" # 1P item in vault biohazard with fields APP_ID, INSTALL_ID, PEM
+        property: APP_ID
+    - secretKey: INSTALL_ID
+      remoteRef:
+        key: *item
+        property: INSTALL_ID
+    - secretKey: PEM
+      remoteRef:
+        key: *item
+        property: PEM
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: *name
+    template:
+      type: Opaque
+      metadata:
+        labels:
+          renovate-operator.mogenius.com/allow-ref: "true" # the policy engine needs this label to read the secret
+---
+# yaml-language-server: $schema=https://crds.jank.ing/external-secrets.io/externalsecret_v1beta1.json
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: &name renovate-webhook-token
+  namespace: renovate
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: 1p
+  data:
+    - secretKey: token
+      remoteRef:
+        key: &item "tinfoild - ${CLUSTER_NAME}" # same 1P item, field WEBHOOK_TOKEN (set a strong random value)
+        property: WEBHOOK_TOKEN
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: *name
+    template:
+      type: Opaque
+      metadata:
+        labels:
+          renovate-operator.mogenius.com/allow-ref: "true" # the policy engine needs this label to read the secret
