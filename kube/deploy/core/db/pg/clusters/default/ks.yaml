@@ -60,6 +60,16 @@ spec:
       target:
         group: postgres-operator.crunchydata.com
         kind: PostgresCluster
+    - patch: |-
+        apiVersion: postgresql.cnpg.io/v1
+        kind: Cluster
+        metadata:
+          name: not-used
+        spec:
+          enableSuperuserAccess: true # pg_dumpall needs the superuser for the R2 backup job.
+      target:
+        group: postgresql.cnpg.io
+        kind: Cluster
   healthChecks:
     - apiVersion: postgresql.cnpg.io/v1
       kind: Cluster
