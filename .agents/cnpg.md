@@ -23,7 +23,7 @@ Dedicated clusters isolate blast radius: credential scope, resource exhaustion (
 Choosing between the two shared clusters:
 
 - **`pg-home`** — "sensitive-enough" home data that should not be accessible from other apps (per the `1-core-db-pg-clusters-home` description). Current consumers: immich, firefly, paperless-ngx, gotosocial, linkding, joplin, vikunja, kanboard, reactive-resume, davis, miniflux, piped, … (see the `users:` history in `kube/deploy/core/db/pg/clusters/home/ks.yaml`).
-- **`pg-default`** — general app data that is not sensitive. Current consumers include atuin, zipline, kyverno, grafana, blocky, soft-serve, readeck, godiscordmodtools, yagpdb, redbot (historical); new general apps land here.
+- **`pg-default`** — general app data that is not sensitive. **No active consumers right now**: the apps historically listed in its `users:` patch (atuin, zipline, kyverno, grafana, blocky, soft-serve, readeck, godiscordmodtools, yagpdb, redbot) are archived or no longer use Postgres (SQLite etc.); the patch itself is inert (see [Legacy remnants](#legacy-remnants-do-not-extend)). New general apps land here; the cluster is the standby shared cluster.
 
 `pg-home` runs with `pg_stat_statements` + VectorChord (`vchord`) preloaded (see its ks patch) — use it (or a dedicated cluster) when an app needs pgvector-style extensions.
 
@@ -40,7 +40,7 @@ Existing dedicated example: **`pg-authentik`** (Authentik — core identity serv
 | `kube/deploy/core/db/pg/clusters/template/pguser/` | Per-app database onboarding: password generator, `Database`, `DatabaseRole`, SecretStore + PushSecrets into the app namespace |
 | `kube/deploy/core/db/pg/clusters/default/` | `pg-default` shared cluster: ks.yaml renders the template with substitutions + patches |
 | `kube/deploy/core/db/pg/clusters/home/` | `pg-home` shared cluster: same pattern |
-| `.taskfiles/pg/Taskfile.dist.yaml` | Ops tasks: `cnpg-rw`, `adminer`, `cnpg-restore` (+ legacy Crunchy tasks) |
+| `.taskfiles/pg/Taskfile.dist.yaml` | Ops tasks: `cnpg-rw`, `adminer`, `cnpg-restore` (+ legacy Crunchy tasks — use the CNPG ones; the Crunchy sunset is a separate task) |
 | `kube/clusters/biohazard/flux/kustomization.yaml` | Master list — core-owned cluster dirs (`clusters/default/`, `clusters/home/`) and every app dir are registered here |
 
 Runtime facts (all from the template unless noted):

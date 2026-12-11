@@ -74,7 +74,7 @@ These can be found under the `./kube/deploy/core` folder, allowing for clear sep
 - **cert-manager**: Automated TLS management for generating and rotating signed and trusted TLS certificates stored as Kubernetes secrets.
 - **Ingress-NGINX**: Kubernetes Ingress controller for automated configuration of NGINX to reverse proxy HTTP/S apps with automated TLS from cert-manager.
 - **cloudflared**: Expose specific apps publicly via Cloudflare Zero Trust tunnel.
-- **Crunchy Postgres Operator**: Automated HA Postgres cluster and backups management.
+- **CloudNativePG**: Automated HA Postgres cluster and backups management via the CloudNativePG operator.
 - **VictoriaMetrics**: Pull-based monitoring platform.
 - **kube-prometheus-stack + prometheus-operator**: Automated configuration and service discovery for Prometheus (and thus VictoriaMetrics), with shipped defaults for Kubernetes-focused monitoring and alerting.
 - **Kyverno**: Kubernetes API webhook policy engine, for validating, mutating and generating resources. Also abused as The Jank Engine.
