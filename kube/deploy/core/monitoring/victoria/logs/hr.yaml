@@ -92,5 +92,6 @@ spec:
         spec:
           instanceSelector:
             matchLabels:
-              app.kubernetes.io/name: grafana # the chart default matchLabels dashboards: grafana does not match the Grafana CR label
+              dashboards: null # removes the chart default label so the selector matches the Grafana CR
+              app.kubernetes.io/name: grafana
           allowCrossNamespaceImport: false # same namespace monitoring as the Grafana CR
