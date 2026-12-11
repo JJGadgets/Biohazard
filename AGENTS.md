@@ -111,6 +111,7 @@ Detailed documentation is split across topic files under `.agents/`:
 | [`.agents/security.md`](.agents/security.md) | Security practices and defense-in-depth measures |
 | [`.agents/storage.md`](.agents/storage.md) | Storage stack (Rook-Ceph, democratic-csi, VolSync, StorageClass guide) |
 | [`.agents/networking.md`](.agents/networking.md) | Networking stack (Cilium, BIRD, Multus, Envoy Gateway, Cloudflare, Stunner) |
+| [`.agents/monitoring.md`](.agents/monitoring.md) | Monitoring stack (KPS shell, VictoriaMetrics engine + converter, Alertmanager, Grafana, VictoriaLogs) |
 | [`.agents/app-deployment.md`](.agents/app-deployment.md) | App deployment patterns, PVC/DB patterns, app examples |
 | [`.agents/new-app.md`](.agents/new-app.md) | Step-by-step guide for adding a new app |
 | [`.agents/ci.md`](.agents/ci.md) | CI/CD (GitHub Actions) |
