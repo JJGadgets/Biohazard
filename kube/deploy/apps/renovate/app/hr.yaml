@@ -1,0 +1,49 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mogenius/renovate-operator/7.2.0/charts/renovate-operator/values.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app renovate-operator
+  namespace: renovate # the namespace differs from the release name
+spec:
+  interval: 5m
+  chartRef:
+    kind: OCIRepository
+    name: *app
+    namespace: renovate # the namespace transformer does not touch chartRef
+  values:
+    fullnameOverride: renovate-operator # keep stable resource names
+    replicaCount: 1
+    rbac:
+      ownNamespaceOnly: true # the operator watches only its own namespace, no ClusterRole
+    deployment:
+      podLabels:
+        egress.home.arpa/github: allow # the operator mints GitHub App tokens via api.github.com
+        ingress.home.arpa/envoy-internal: allow # the UI HTTPRoute attaches to the envoy-internal Gateway
+        ingress.home.arpa/envoy-external: allow # the webhook route attaches to the envoy-external Gateway
+    config:
+      jobTTLSecondsAfterFinished: 86400 # the chart default -1 keeps finished jobs forever
+    policy:
+      enabled: true
+      allowedHosts:
+        - api.github.com
+        - github.com
+      allowedImages:
+        - ghcr.io/renovatebot/renovate
+    route: # the UI HTTPRoute stays on envoy-internal only
+      enabled: true
+      hostnames: ["${APP_DNS_RENOVATE:=renovate.jjgadgets.tech}"] # APP_DNS_RENOVATE must be an FQDN under jjgadgets.tech
+      parentRefs:
+        - name: envoy-internal
+          namespace: ingress
+          sectionName: internal
+    webhook:
+      enabled: true # the webhook server listens on port 8082
+      route:
+        enabled: false # the chart webhook route is a catch-all "/" path; webhookroute.yaml exposes /webhook only
+    resources:
+      requests:
+        cpu: "10m"
+        memory: "128Mi"
+      limits:
+        memory: "512Mi"
