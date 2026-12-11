@@ -28,6 +28,8 @@ spec:
       capacity: "${CACHESIZE:=2Gi}"
       storageClassName: "${CACHE:=block}"
     resources:
-      limits:
+      requests:
         cpu: 500m
+      limits:
+        cpu: "4"
         memory: "${LMEM:=2Gi}"
