@@ -32,7 +32,7 @@ spec:
         - ghcr.io/renovatebot/renovate
     route: # the UI HTTPRoute stays on envoy-internal only
       enabled: true
-      hostnames: ["${APP_DNS_RENOVATE:=renovate.jjgadgets.tech}"] # APP_DNS_RENOVATE must be an FQDN under jjgadgets.tech
+      hostnames: ["${APP_DNS_RENOVATE:=renovate}"]
       parentRefs:
         - name: envoy-internal
           namespace: ingress
