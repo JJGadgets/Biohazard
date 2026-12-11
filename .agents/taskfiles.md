@@ -14,7 +14,7 @@ task k8s:newapp APP=<name> IMAGENAME=<img> IMAGETAG=<tag>  # scaffold new app fr
 task k8s:scale-to-0 APP=<app>                   # scale down (suspends Flux, saves replica count)
 task k8s:scale-back-up APP=<app>                # restore (resumes Flux, restores replicas)
 task rook:toolbox                               # Rook-Ceph toolbox shell
-task pg:crunchy-master APP=<app> -- <cmd>       # exec into Crunchy Postgres primary
+task pg:cnpg-rw APP=<app> -- <cmd>              # run a command against the CNPG primary instance
 task flux:cantWait KS=<name> NS=flux-system      # force a stuck Kustomization to skip deps/wait
 task vs:unlock NS=<namespace> REPO=<name>       # unlock a VolSync Restic repo via ReplicationSource patch
 task vs:run NS=<namespace> REPO=<name> -- <cmd> # run restic commands against a VolSync repo using cluster secret env vars

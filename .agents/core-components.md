@@ -26,7 +26,7 @@
 | `monitoring/node-exporter`, `smartctl-exporter`, `intel-gpu-exporter` | Hardware metrics |
 | `monitoring/keda` | Event-driven autoscaling |
 | `monitoring/metrics-server` | HPA metrics |
-| `db/pg` | Crunchy Postgres Operator (HA Postgres clusters with pgBackRest backups to R2 + RGW) |
+| `db/pg` | CloudNativePG (CNPG) operator + barman-cloud plugin — shared HA Postgres clusters (`pg-default`, `pg-home`) and per-app dedicated clusters, backups to RGW S3; see [cnpg.md](cnpg.md) |
 | `db/redis` | Redis operator |
 | `db/litestream` | Litestream for SQLite WAL replication |
 | `db/mosquitto` | MQTT broker |
