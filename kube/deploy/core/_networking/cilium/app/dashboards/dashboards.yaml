@@ -70,3 +70,33 @@ spec:
   datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
     - inputName: DS_PROMETHEUS
       datasourceName: prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: cilium-dashboard
+  namespace: kube-system
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Cilium
+  configMapRef:
+    name: cilium-dashboard # the cilium chart renders this ConfigMap when dashboards.enabled is true
+    key: cilium-dashboard.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: cilium-operator-dashboard
+  namespace: kube-system
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Cilium
+  configMapRef:
+    name: cilium-operator-dashboard # the cilium chart renders this ConfigMap when operator.dashboards.enabled is true
+    key: cilium-operator-dashboard.json

@@ -110,10 +110,7 @@ spec:
                 - kubernetes_node
               targetLabel: instance
         dashboards:
-          enabled: false # managed in Grafana HR to upgrade queries
-          #enabled: true
-          #annotations:
-          #  grafana_folder: "Cilium"
+          enabled: false # managed by GrafanaDashboard CRs in ./dashboards
       eventQueueSize: "50000" # default is 6144 which fills up
       dropEventEmitter:
         enabled: true
@@ -139,8 +136,6 @@ spec:
           enabled: true
       dashboards:
         enabled: true
-        annotations:
-          grafana_folder: "Cilium"
     prometheus:
       enabled: true
       serviceMonitor:
@@ -148,8 +143,6 @@ spec:
         trustCRDsExist: true # for CI or local Helm builds, such as flux-local
     dashboards:
       enabled: true
-      annotations:
-        grafana_folder: "Cilium"
     resources: # for agent
       requests:
         cpu: "100m"
