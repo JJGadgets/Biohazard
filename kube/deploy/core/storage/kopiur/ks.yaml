@@ -2,8 +2,22 @@
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: 1-core-storage-kopiur-app
-  namespace: flux-system
+  name: kopiur-app
+  namespace: &ns kopiur
+  labels: &l
+    app.kubernetes.io/name: "kopiur"
+    # skip the global substitution patch: it needs a biohazard-vars Secret in this namespace
+    substitution.flux.home.arpa/disabled: "true"
 spec:
+  targetNamespace: *ns
+  commonMetadata:
+    labels: *l
   path: ./kube/deploy/core/storage/kopiur/app
-  dependsOn: []
+  components:
+    - ../../../flux-system/alerts/template/
+  postBuild:
+    substitute:
+      CLUSTER_NAME: "biohazard" # the alerts component labels need this var
+  dependsOn:
+    - name: crds
+      namespace: flux-system
