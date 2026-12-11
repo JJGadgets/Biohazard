@@ -13,12 +13,13 @@ spec:
     # cluster scope so the operator reconciles Repository/Snapshot/Restore in every app namespace
     installScope: cluster
     podLabels:
-      prom.home.arpa/kps: allow
+      egress.home.arpa/apiserver: allow # controller watches API, mints jobs and certs
+      prom.home.arpa/kps: allow # prometheus scrapes controller metrics on 8081
     webhook:
       podLabels:
-        # lets the kube-apiserver reach the admission webhook (shared labelled-allow-ingress netpol)
-        ingress.home.arpa/apiserver: allow
-        prom.home.arpa/kps: allow
+        ingress.home.arpa/apiserver: allow # api server calls the admission webhook on 8443
+        egress.home.arpa/apiserver: allow # webhook reads API for tenancy checks
+        prom.home.arpa/kps: allow # prometheus scrapes webhook metrics on 8443
       # the operator mints its own webhook certs, so no cert-manager step
       tls:
         mode: self
