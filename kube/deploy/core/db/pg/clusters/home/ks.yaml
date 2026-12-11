@@ -88,6 +88,16 @@ spec:
                 - /usr/lib/postgresql/18/lib
               extension_control_path:
                 - /usr/share/postgresql/18/
+    - patch: |-
+        apiVersion: postgresql.cnpg.io/v1
+        kind: Cluster
+        metadata:
+          name: not-used
+        spec:
+          enableSuperuserAccess: true # pg_dumpall needs the superuser for the R2 backup job.
+      target:
+        group: postgresql.cnpg.io
+        kind: Cluster
   healthChecks:
     - apiVersion: postgresql.cnpg.io/v1
       kind: Cluster

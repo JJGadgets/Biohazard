@@ -1,0 +1,30 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: 1-core-db-pg-backup
+  namespace: flux-system
+  labels:
+    app.kubernetes.io/name: pg-backup
+spec:
+  path: ./kube/deploy/core/db/pg/backup/app
+  dependsOn:
+    - name: 1-core-db-pg-app # CNPG operator creates the pg-<cluster>-superuser Secret.
+    - name: 1-core-db-pg-clusters-default # pg-default must exist before its backup job.
+    - name: 1-core-db-pg-clusters-home # pg-home must exist before its backup job.
+    - name: authentik-db # pg-authentik lives in the authentik namespace.
+      namespace: authentik
+    - name: 1-core-secrets-es-1p # external-secrets syncs the 1Password item.
+  healthChecks:
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      name: pg-default
+      namespace: pg
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      name: pg-home
+      namespace: pg
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
+      name: pg-authentik
+      namespace: authentik
