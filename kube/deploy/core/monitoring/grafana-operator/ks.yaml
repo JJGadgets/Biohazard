@@ -1,0 +1,9 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: 1-core-monitoring-grafana-operator
+  namespace: flux-system
+spec:
+  path: ./kube/deploy/core/monitoring/grafana-operator/app
+  dependsOn: [] # the global patch appends 0-biohazard-config + zzz-flux-repos-helm
