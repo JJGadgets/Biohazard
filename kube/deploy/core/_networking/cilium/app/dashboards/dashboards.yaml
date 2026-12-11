@@ -1,0 +1,72 @@
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: hubble-dashboard
+  namespace: kube-system
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Cilium
+  configMapRef:
+    name: cilium-dashboards
+    key: hubble-dashboard.json
+  datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
+    - inputName: DS_PROMETHEUS
+      datasourceName: prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: hubble-l7
+  namespace: kube-system
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Cilium
+  configMapRef:
+    name: cilium-dashboards
+    key: hubble-l7-http-metrics-by-workload.json
+  datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
+    - inputName: DS_PROMETHEUS
+      datasourceName: prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: hubble-dns-namespace
+  namespace: kube-system
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Cilium
+  configMapRef:
+    name: cilium-dashboards
+    key: hubble-dns-namespace.json
+  datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
+    - inputName: DS_PROMETHEUS
+      datasourceName: prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: hubble-network-overview-namespace
+  namespace: kube-system
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Cilium
+  configMapRef:
+    name: cilium-dashboards
+    key: hubble-network-overview-namespace.json
+  datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
+    - inputName: DS_PROMETHEUS
+      datasourceName: prometheus

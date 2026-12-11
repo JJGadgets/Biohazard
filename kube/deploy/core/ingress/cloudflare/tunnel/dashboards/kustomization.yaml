@@ -1,0 +1,14 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: cloudflare
+resources:
+  - dashboards.yaml
+configMapGenerator:
+  - name: cloudflared-dashboards
+    files:
+      - cloudflared.json # grafana.com gnetId 17457 revision 6
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: "disabled"

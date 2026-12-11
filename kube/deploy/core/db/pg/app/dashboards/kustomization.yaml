@@ -1,0 +1,20 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: pg
+resources:
+  - dashboards.yaml
+configMapGenerator:
+  - name: pg-dashboards
+    files:
+      - pgbackrest.json # CrunchyData/postgres-operator@d20371ac40fa4d4318180e8cdff5ca3b5806094c config/monitoring/grafana/dashboards/pgbackrest.json
+      - pod_details.json # CrunchyData/postgres-operator@d20371ac40fa4d4318180e8cdff5ca3b5806094c config/monitoring/grafana/dashboards/pod_details.json
+      - postgresql_details.json # CrunchyData/postgres-operator@d20371ac40fa4d4318180e8cdff5ca3b5806094c config/monitoring/grafana/dashboards/postgresql_details.json
+      - postgresql_overview.json # CrunchyData/postgres-operator@d20371ac40fa4d4318180e8cdff5ca3b5806094c config/monitoring/grafana/dashboards/postgresql_overview.json
+      - postgresql_service_health.json # CrunchyData/postgres-operator@d20371ac40fa4d4318180e8cdff5ca3b5806094c config/monitoring/grafana/dashboards/postgresql_service_health.json
+      - prometheus_alerts.json # CrunchyData/postgres-operator@d20371ac40fa4d4318180e8cdff5ca3b5806094c config/monitoring/grafana/dashboards/prometheus_alerts.json
+      - query_statistics.json # CrunchyData/postgres-operator@d20371ac40fa4d4318180e8cdff5ca3b5806094c config/monitoring/grafana/dashboards/query_statistics.json
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: "disabled"
