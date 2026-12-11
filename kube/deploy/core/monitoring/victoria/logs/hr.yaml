@@ -87,5 +87,10 @@ spec:
     extraObjects: []
     dashboards:
       enabled: true
-      labels:
-        grafana_dashboard: "1"
+      grafanaOperator: # the chart renders GrafanaDashboard CRs instead of ConfigMaps
+        enabled: true
+        spec:
+          instanceSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana # the chart default matchLabels dashboards: grafana does not match the Grafana CR label
+          allowCrossNamespaceImport: false # same namespace monitoring as the Grafana CR
