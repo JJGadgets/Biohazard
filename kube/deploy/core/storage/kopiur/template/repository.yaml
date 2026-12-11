@@ -24,7 +24,7 @@ spec:
       egress.home.arpa/r2: "allow" # reuse the shared labelled-allow-egress-cloudflare-r2 netpol
       egress.home.arpa/apiserver: "allow" # mover best-effort status patches go to the API server
     cache:
-      mode: Persistent
+      mode: Ephemeral
       capacity: "${CACHESIZE:=2Gi}"
       storageClassName: "${CACHE:=block}"
     resources:
