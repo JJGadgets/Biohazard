@@ -18,8 +18,8 @@
 | `ingress/cloudflare` | Cloudflare Tunnel for public exposure |
 | `ingress/secrets-sync` | Syncs TLS secrets across namespaces for ingress |
 | `ingress/stunner` | TURN/STUN for WebRTC |
-| `monitoring/victoria` | VictoriaMetrics (single-node + vminsert + vmselect) |
-| `monitoring/kps` | kube-prometheus-stack (Prometheus operator, alert rules, node-exporter, kube-state-metrics) |
+| `monitoring/victoria` | VictoriaMetrics engine (VMSingle + VMAgent + VMAlert + VictoriaLogs) — the actual metrics/log engine, see [monitoring.md](monitoring.md) |
+| `monitoring/kps` | kube-prometheus-stack shell (operator CRDs, default rules/alerts, kube-state-metrics; Prometheus runs 0 replicas) — see [monitoring.md](monitoring.md) |
 | `monitoring/grafana` | Dashboards |
 | `monitoring/alertmanager` + `karma` | Alert routing and aggregation UI |
 | `monitoring/fluentbit` + `vector` | Log collection and processing pipeline |
