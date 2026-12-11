@@ -1,0 +1,68 @@
+---
+# yaml-language-server: $schema=https://crds.jank.ing/external-secrets.io/externalsecret_v1beta1.json
+# Sync 1Password item "pg-backup - biohazard" into the pg namespace.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: pg-backup
+  namespace: pg
+spec:
+  refreshInterval: "1h"
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: 1p
+  dataFrom:
+    - extract:
+        key: "pg-backup - ${CLUSTER_NAME}"
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: pg-backup
+    template:
+      type: Opaque
+      data:
+        AGE_RECIPIENT: "{{ .age_recipient }}" # PQC public recipient (age1pq1...).
+        RCLONE_CONFIG_R2_TYPE: "s3"
+        RCLONE_CONFIG_R2_PROVIDER: "Cloudflare"
+        RCLONE_CONFIG_R2_REGION: "auto"
+        RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true" # The R2 token has no bucket-level API.
+        RCLONE_CONFIG_R2_ENDPOINT: "{{ .r2_endpoint }}"
+        RCLONE_CONFIG_R2_ACCESS_KEY_ID: "{{ .r2_access_key_id }}"
+        RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: "{{ .r2_secret_access_key }}"
+        RCLONE_CONFIG_CRYPT_TYPE: "crypt"
+        RCLONE_CONFIG_CRYPT_REMOTE: "r2:biohazard-pg-backup" # Owner may rename the bucket here and below.
+        RCLONE_CONFIG_CRYPT_PASSWORD: "{{ .rclone_crypt_password }}" # Must stay stable forever.
+---
+# yaml-language-server: $schema=https://crds.jank.ing/external-secrets.io/externalsecret_v1beta1.json
+# Sync 1Password item "pg-backup - biohazard" into the authentik namespace.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: pg-backup
+  namespace: authentik
+spec:
+  refreshInterval: "1h"
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: 1p
+  dataFrom:
+    - extract:
+        key: "pg-backup - ${CLUSTER_NAME}"
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: pg-backup
+    template:
+      type: Opaque
+      data:
+        AGE_RECIPIENT: "{{ .age_recipient }}" # PQC public recipient (age1pq1...).
+        RCLONE_CONFIG_R2_TYPE: "s3"
+        RCLONE_CONFIG_R2_PROVIDER: "Cloudflare"
+        RCLONE_CONFIG_R2_REGION: "auto"
+        RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true" # The R2 token has no bucket-level API.
+        RCLONE_CONFIG_R2_ENDPOINT: "{{ .r2_endpoint }}"
+        RCLONE_CONFIG_R2_ACCESS_KEY_ID: "{{ .r2_access_key_id }}"
+        RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: "{{ .r2_secret_access_key }}"
+        RCLONE_CONFIG_CRYPT_TYPE: "crypt"
+        RCLONE_CONFIG_CRYPT_REMOTE: "r2:biohazard-pg-backup" # Owner may rename the bucket here and below.
+        RCLONE_CONFIG_CRYPT_PASSWORD: "{{ .rclone_crypt_password }}" # Must stay stable forever.
