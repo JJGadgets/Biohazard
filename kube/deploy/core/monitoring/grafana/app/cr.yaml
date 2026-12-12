@@ -47,6 +47,7 @@ spec:
             authentik.home.arpa/https: "allow" # egress to Authentik OIDC :9443
             ingress.home.arpa/envoy-internal: "allow" # envoy gateway -> pod opt-in; replaces the nginx-internal label
         spec:
+          automountServiceAccountToken: false # zero-permission SA; hardening default
           hostAliases:
             - ip: "${APP_IP_AUTHENTIK}"
               hostnames: ["${APP_DNS_AUTHENTIK}"]
