@@ -193,6 +193,7 @@ func check(t *testing.T, i inventory) findings {
 	patches(i, f)
 	databases(i, f)
 	backups(i, f)
+	gateway(i, f)
 	return f
 }
 
