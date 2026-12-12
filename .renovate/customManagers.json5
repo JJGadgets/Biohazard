@@ -28,6 +28,17 @@
       "versioningTemplate": "helm",
       "depNameTemplate": "app-template",
       "registryUrlTemplate": "https://bjw-s-labs.github.io/helm-charts"
+    },
+    {
+      "description": ["Renovate job image in RenovateJob CRs"],
+      "customType": "regex",
+      "managerFilePatterns": ["/^kube/deploy/apps/renovate/.+\\.ya?ml$/"],
+      "matchStrings": [
+        "image: ghcr\\.io/renovatebot/renovate:(?<currentValue>[0-9a-zA-Z.\\-_]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "ghcr.io/renovatebot/renovate",
+      "versioningTemplate": "docker"
     }
   ]
 }
