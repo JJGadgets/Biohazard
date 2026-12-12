@@ -20,7 +20,7 @@ All agents must follow these rules:
 
 4. Pin dependencies at the layer that owns them. Verify digests or hashes against upstream where supported. Preserve existing pins and document any source that cannot use an immutable reference.
 
-5. Always use subagents to build code, but avoid parallelism with subagents.
+5. Use a subagent when an independent check or a bounded implementation task benefits from separate context. Keep delegated work sequential and within the original permissions. Verify the result against the full diff.
 
 6. Security should always be the first consideration.
 
