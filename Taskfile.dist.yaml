@@ -41,6 +41,23 @@ tasks:
     silent: true
     cmds: ["task -l"]
 
+  validate:
+    desc: Compare repository checks with the specified Git revision.
+    requires:
+      vars: [BASE]
+    env:
+      VALIDATION_BASE: "{{.BASE}}"
+    cmds:
+      - |
+        set -eu
+        base=$(git rev-parse --verify --end-of-options "$VALIDATION_BASE^{commit}")
+        dir=$(mktemp -d)
+        trap 'rm -rf "$dir"' EXIT
+        git archive --output="$dir/base.tar" "$base"
+        mkdir "$dir/base"
+        tar -xf "$dir/base.tar" -C "$dir/base"
+        BASE_DIR="$dir/base" go -C validation test -count=1 -v ./...
+
   gitconfig:
     desc: Configure Git.
     dir: '{{.USER_WORKING_DIR}}'
