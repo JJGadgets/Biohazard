@@ -192,6 +192,7 @@ func check(t *testing.T, i inventory) findings {
 	f := findings{}
 	patches(i, f)
 	databases(i, f)
+	backups(i, f)
 	return f
 }
 
@@ -207,6 +208,7 @@ func TestRepository(t *testing.T) {
 	}
 	known := check(t, before)
 	current := check(t, after)
+	triggerRemovals(before, after, current)
 	for _, issue := range slices.Sorted(maps.Keys(current)) {
 		if !known[issue] {
 			t.Error(issue)
