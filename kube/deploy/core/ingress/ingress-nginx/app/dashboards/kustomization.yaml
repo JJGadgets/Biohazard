@@ -1,0 +1,15 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ingress
+resources:
+  - dashboards.yaml
+configMapGenerator:
+  - name: ingress-nginx-dashboards
+    files:
+      - nginx.json # kubernetes/ingress-nginx@dbb11b92ddb77bee9c35e462479129354c84f939 deploy/grafana/dashboards/nginx.json
+      - request-handling-performance.json # kubernetes/ingress-nginx@dbb11b92ddb77bee9c35e462479129354c84f939 deploy/grafana/dashboards/request-handling-performance.json
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: "disabled"

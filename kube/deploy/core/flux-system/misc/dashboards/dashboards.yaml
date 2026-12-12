@@ -1,0 +1,54 @@
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: cluster
+  namespace: flux-system
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Flux
+  configMapRef:
+    name: flux-dashboards
+    key: cluster.json
+  datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
+    - inputName: DS_PROMETHEUS
+      datasourceName: prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: control-plane
+  namespace: flux-system
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Flux
+  configMapRef:
+    name: flux-dashboards
+    key: control-plane.json
+  datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
+    - inputName: DS_PROMETHEUS
+      datasourceName: prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: logs
+  namespace: flux-system
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Flux
+  configMapRef:
+    name: flux-dashboards
+    key: logs.json
+  datasources: # the operator replaces the DS_LOKI input with the datasource name; no Loki datasource exists yet
+    - inputName: DS_LOKI
+      datasourceName: Loki

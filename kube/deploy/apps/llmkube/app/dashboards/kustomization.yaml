@@ -1,0 +1,16 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: llmkube
+resources:
+  - dashboards.yaml
+configMapGenerator:
+  - name: llmkube-dashboards
+    files:
+      - vllm-grafana-net.json # grafana.com gnetId 24756 revision 1
+      - performance_statistics.json # vllm-project/vllm@8d2cff8140eb2c5f6a7b28948c0944d11898d9d2 examples/observability/dashboards/grafana/performance_statistics.json
+      - query_statistics.json # vllm-project/vllm@8d2cff8140eb2c5f6a7b28948c0944d11898d9d2 examples/observability/dashboards/grafana/query_statistics.json
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: "disabled"

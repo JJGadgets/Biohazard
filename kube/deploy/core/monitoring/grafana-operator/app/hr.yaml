@@ -1,0 +1,19 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: grafana-operator
+  namespace: monitoring
+spec:
+  chart:
+    spec:
+      chart: grafana-operator
+      version: "5.26.0"
+      sourceRef:
+        name: grafana
+        kind: HelmRepository
+        namespace: flux-system
+  values:
+    namespaceScope: false # watch all namespaces so dashboards in other namespaces can select this operator
+    image:
+      tag: "v5.26.0@sha256:f7051c56e3e0d3581455c2755d3493d0c308e555e1b8604ce77bf6db7ed6c5df" # digest-pinned per repo convention; update tag and digest together

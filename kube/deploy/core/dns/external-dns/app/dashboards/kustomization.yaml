@@ -1,0 +1,14 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: external-dns
+resources:
+  - dashboards.yaml
+configMapGenerator:
+  - name: external-dns-dashboards
+    files:
+      - external-dns.json # grafana.com gnetId 15038 revision 1
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: "disabled"

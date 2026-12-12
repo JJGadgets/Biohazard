@@ -32,7 +32,7 @@ The stack is deliberately split in two layers:
 - kube-state-metrics (enabled; metric label allowlist for deployments/PVCs/pods; node name relabeled to `kubernetes_node`).
 - Control-plane scrape configs: `kubeApiServer` and `kubeEtcd` against the three control-plane IPs (`${IP_ROUTER_VLAN_K8S_PREFIX}1/2/3`), with metricRelabelings that drop high-cardinality duration/size buckets. `kubeScheduler`, `kubeControllerManager`, and `kubeProxy` are disabled (kubeProxy: eBPF).
 - `kps/external/` (Flux Kustomization `1-core-monitoring-kps-external`, dependsOn the app): custom `PrometheusRule` objects (`alerts` — OomKilled etc.; `low-battery`) and a `ScrapeConfig` for non-node node-exporter targets (e.g. the blackhawk laptop). Plain monitoring.coreos.com objects — the converter turns them into VMRule/VMScrapeConfig.
-- Grafana dashboard ConfigMaps rendered by the chart get a `grafana_folder: Kubernetes` annotation via a postRenderer patch; standalone Grafana picks them up.
+- KPS still renders its dashboard ConfigMaps via `grafana.forceDeployDashboards` (`grafana.enabled` stays false), but they are consumed by GrafanaDashboard CRs in `kps/app/dashboards/` (configMapRef); the postRenderer annotation patch was removed.
 
 KPS's Alertmanager, node-exporter, and Grafana subcharts are all disabled (`kps/app/hr.yaml`) — those run as standalone components below. Do not re-enable them.
 
@@ -58,13 +58,20 @@ Ingress: nginx-external, Cloudflare-proxied `${APP_DNS_ALERTMANAGER}`. Egress ne
 
 ## Grafana
 
-`grafana/` — chart `grafana` 10.5.15. Datasources (all use type `prometheus`; the native VictoriaMetrics datasource type is disabled — comment: "wonky and doesn't work"):
+Grafana runs as a Grafana Operator CR, not a Helm chart. The operator: `grafana-operator/` — HelmRelease `grafana-operator`, chart `grafana-operator` 5.26.0 (HelmRepository `grafana`), ns `monitoring`, `namespaceScope: false` (cluster-scoped watch), image digest-pinned.
+
+`grafana/app/cr.yaml` — Grafana CR `grafana` (ns `monitoring`, label `app.kubernetes.io/name: grafana`): image `docker.io/grafana/grafana:13.2.8` (digest-pinned), non-persistent (no PVC; emptyDir), Authentik OIDC preserved, `auth.basic` enabled with the login form hidden (operator API requirement), exposed via the operator-owned HTTPRoute `grafana-httproute` on the envoy-internal Gateway listener `internal` (HTTPS 443), hostname `${APP_DNS_GRAFANA}`. The nginx-internal Ingress is gone. `grafana/app/es.yaml` — unchanged ExternalSecret `grafana-secrets`. `grafana/app/sm.yaml` — ServiceMonitor (port `grafana`, `/metrics`), consumed cluster-wide like every other ServiceMonitor.
+
+Datasources are 3 `GrafanaDatasource` CRs in `grafana/app/ds.yaml`, same endpoints as before (all use type `prometheus`; the native VictoriaMetrics datasource type is disabled — comment: "wonky and doesn't work"):
 
 - `Prometheus` → `vmsingle-alerts:8429` (fresh data, used by most dashboards)
 - `VictoriaMetrics` → `vmsingle-victoria:8429` (long-term)
 - `AlertManager` → `alertmanager-local:9093`
 
-Dashboards are pulled from remote URLs (VictoriaMetrics and Kubernetes folders) plus the KPS-rendered dashboard ConfigMaps.
+The chart's sidecar + dashboardProviders are gone; no remote dashboard fetches at deploy time anymore. All dashboards are `GrafanaDashboard` CRs (`grafana.integreatly.org/v1beta1`) with `instanceSelector` `app.kubernetes.io/name: grafana`:
+
+- 91 CRs in repo YAML under per-app `dashboards/` dirs (e.g. `rook-ceph/app/dashboards`, `kps/app/dashboards`, `cilium/app/dashboards`, `monitoring/grafana/app/dashboards` for dashboards without a matching app), each with a `configMapGenerator` (vendored JSON with provenance comments, annotation `kustomize.toolkit.fluxcd.io/substitute: disabled`); `kps/app/dashboards` instead references the ConfigMaps the KPS chart renders. Folders come from `spec.folder` (Ceph, Cilium, Flux, Kubernetes, Ingress-NGINX, Postgres, VictoriaMetrics, Windows, LLM; General = folder omitted).
+- 2 CRs helm-rendered by the victoria-logs-single chart via `dashboards.grafanaOperator.enabled` (`victoria/logs/hr.yaml`).
 
 ## Logs: VictoriaLogs + Fluent Bit + Vector
 
@@ -87,3 +94,4 @@ Dashboards are pulled from remote URLs (VictoriaMetrics and Kubernetes folders) 
 - Do not scale the KPS Prometheus replicas back up without resolving the node-freeze issue documented in `prom.yaml`.
 - vmagent/vmalert consume everything cluster-wide (`selectAllByDefault`) and selectors are deliberately label-less (`*SelectorNilUsesHelmValues: false`); do not rely on release-label selectors.
 - VictoriaMetrics UIs are internal-only; Alertmanager is the externally exposed UI (Cloudflare-proxied). Keep the label-based netpol opt-in pattern when adding exporters or new UIs.
+- Add Grafana dashboards as GrafanaDashboard CRs under the owning app's `dashboards/` dir (or reference chart-rendered ConfigMaps via `configMapRef`) — never via the removed sidecar labels; dashboards need a `dashboards/` kustomization.yaml + configMapGenerator with substitute disabled, or chart-native support when available.

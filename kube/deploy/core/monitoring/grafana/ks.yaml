@@ -6,4 +6,5 @@ metadata:
   namespace: flux-system
 spec:
   path: ./kube/deploy/core/monitoring/grafana/app
-  dependsOn: []
+  dependsOn:
+    - name: 1-core-monitoring-grafana-operator # Grafana CR needs the operator CRDs and controller; the global patch still appends 0-biohazard-config + zzz-flux-repos-helm
