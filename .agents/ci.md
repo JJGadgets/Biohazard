@@ -1,6 +1,6 @@
 # CI (GitHub Actions)
 
-- **Flux Diff** — runs `flux-local` diff on PRs against `main`, posts results as PR comments. All PRs to `main` trigger this.
+- **Flux Diff** — runs `flux-local` diff on PRs against `main`, then attempts to post the results as PR comments. Check the Kustomization and HelmRelease jobs separately. A failure while posting comments can hide a successful render, and one passing job says nothing about the other.
 - **Renovate** — hourly, opens PRs for dependency updates. Most automerge. Uses semantic commits with scopes like `oci/<image>`, `helm/<chart>`, `mise/<tool>`, `gha/<action>`.
 - **Flux Localhost Build** — rebuilds `kube/bootstrap/flux/flux-install-localhost-manifests.yaml` on Flux version bump, opens a PR.
 - **OSTree Build** — weekly (Fri), builds and pushes OSTree images to GHCR.

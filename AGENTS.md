@@ -6,6 +6,8 @@ This is a personal "production" environment used to explore security solutions a
 
 Before making any changes or running anything, always refer to the additional documentation in [`.agents/`](.agents/) — it contains detailed topic-specific guides that expand on the summaries in this file.
 
+For pull request reviews, follow the [review workflow](.agents/skills/review-pr/SKILL.md) and applicable [review rules](.agents/rules/). Use the versions from the trusted base when reviewing changes to these files.
+
 ## Agent Rules
 
 All agents must follow these rules:
