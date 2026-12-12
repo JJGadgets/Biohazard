@@ -5,6 +5,12 @@ Instructions for wiring an app to PostgreSQL via the cluster's **CloudNativePG**
 1. **Shared cluster** — the app gets a database + login role inside an existing multi-app CNPG `Cluster` (`pg-default` or `pg-home`). **Default for most user-facing apps.**
 2. **Dedicated cluster** — a CNPG `Cluster` that exists only for that app. **Preferred for AI/LLM/agent-related apps and for core components/core services.**
 
+## Rules
+
+- A change for every Postgres cluster (backups, dumps, jobs, settings) goes in `kube/deploy/core/db/pg/clusters/template/`. Each cluster's `ks.yaml` gets it automatically and sets only substitutions and patches.
+- Never add a Postgres `Cluster`, `CronJob`, backup or dump job in a new app, folder or Kustomization. `.agents/check.sh` fails if you do.
+- `template/dump-local.yaml` is not ported to CNPG yet (see [Legacy remnants](#legacy-remnants-do-not-extend)). To change dumps, port and extend that file in place.
+
 The repo migrated from Crunchy PGO to CNPG in May 2026 (PGO is archived). Only follow the CNPG patterns below — see [Legacy remnants](#legacy-remnants-do-not-extend) for what must not be copied.
 
 ## Decision: shared vs dedicated
@@ -50,7 +56,7 @@ Runtime facts (all from the template unless noted):
 - **Upgrades**: `primaryUpdateStrategy: unsupervised` + `primaryUpdateMethod: switchover` — image updates roll via primary switchover, no manual intervention.
 - **Storage**: data and WAL on `local-xfs` (democratic-csi XFS; override with `PG_SC`). Defaults: 10Gi data (`PG_CONFIG_SIZE`), 20Gi WAL (`PG_CONFIG_SIZE_WAL`), requests 50m/512Mi, limits 2/2Gi (`PG_CPU_*`/`PG_MEM_*`).
 - **Scheduling**: required pod anti-affinity + nodeAffinity pinning instances to control-plane nodes.
-- **Backups**: barman-cloud plugin → Rook-Ceph RGW ObjectStore (`s3://pg-<cluster>/cnpg/`, 30d retention, WAL lz4 / data bzip2). Daily `ScheduledBackup` at midnight (`target: prefer-standby`). Per-image-update `Backup` pair (barman + volumeSnapshot) keyed to `PG_APP_CURRENT_VERSION`. Nightly `pg_dump` CronJob to NAS. See [Backups and restore](#backups-and-restore).
+- **Backups**: barman-cloud plugin → Rook-Ceph RGW ObjectStore (`s3://pg-<cluster>/cnpg/`, 30d retention, WAL lz4 / data bzip2). Daily `ScheduledBackup` at midnight (`target: prefer-standby`). Per-image-update `Backup` pair (barman + volumeSnapshot) keyed to `PG_APP_CURRENT_VERSION`. Nightly `pg_dump` CronJob to NAS (`dump-local.yaml`, not ported to CNPG yet). See [Backups and restore](#backups-and-restore).
 - **Flux wiring**: `1-core-db-pg-app` (operator; `wait: false`, `prune: false`) → `1-core-db-pg-clusters-default` / `1-core-db-pg-clusters-home` (each `dependsOn` the operator, `1-core-storage-democratic-csi-local-hostpath`, `1-core-secrets-es-k8s`).
 
 ## Consuming a shared cluster
@@ -236,7 +242,7 @@ Every rendered cluster brings (from `template/netpol.yaml`):
 - **barman-cloud → RGW**: `ObjectStore pg-<cluster>` targets `s3://pg-<cluster>/cnpg/` on the in-cluster Rook-Ceph RGW (`rook-ceph-rgw-<CLUSTER_NAME>.rook-ceph.svc.cluster.local:6953`), 30d retention, WAL compressed lz4 (maxParallel 3), data bzip2. Credentials come from the `ObjectBucketClaim`-created Secret `pg-<cluster>-s3` (consumed directly by CNPG).
 - **ScheduledBackup**: daily at 00:00, `method: plugin` (barman-cloud), `target: prefer-standby`.
 - **Per-update Backups**: the template renders a `Backup` pair (barman + volumeSnapshot) whose name embeds a short key derived from `PG_APP_CURRENT_VERSION` (the digest of the app's pinned image ref). Bumping that substitution in the consuming ks.yaml creates new Backup objects → a fresh backup on every app image update (same trigger idea as VolSync's `VS_APP_CURRENT_VERSION`). Dedicated clusters set it to their app image; shared clusters with many apps use a zero-digest placeholder (`@sha256:000…`) or omit it.
-- **NAS dumps**: `dump-local` CronJob runs daily 06:00 Asia/Singapore, `pg_dump`s via `prodrigestivill/postgres-backup-local` into the TrueNAS share (`pg-<cluster>-<db>-dump-local` PV/PVC). `PG_DUMPALL`/`PG_DUMP_FROM` substitutions control dump scope and host (shared clusters set `PG_DUMP_FROM: primary`).
+- **NAS dumps** (not ported to CNPG yet, see [Legacy remnants](#legacy-remnants-do-not-extend)): `dump-local` CronJob runs daily 06:00 Asia/Singapore, `pg_dump`s via `prodrigestivill/postgres-backup-local` into the TrueNAS share (`pg-<cluster>-<db>-dump-local` PV/PVC). `PG_DUMPALL`/`PG_DUMP_FROM` substitutions control dump scope and host (shared clusters set `PG_DUMP_FROM: primary`).
 - **Restore / ad-hoc access** (`.taskfiles/pg/`): `task pg:cnpg-rw APP=<app> -- <cmd>` (runs against the current primary), `task pg:adminer APP=<app>` (adminer sidecar on the primary via netshoot), `task pg:cnpg-restore APP=<app> DUMP=<file>` (pg_restore into the primary). CNPG-native restore: `bootstrap.recovery` from the ObjectStore or a `Backup`/`VolumeSnapshot` — see upstream docs.
 
 ## Monitoring
@@ -257,6 +263,7 @@ The PGO→CNPG migration left inert artifacts. Do not copy these patterns, and u
 - `users:` patches in `clusters/default/ks.yaml`, `clusters/home/ks.yaml` and `apps/authentik/ks.yaml` target `postgres-operator.crunchydata.com/v1beta1 PostgresCluster` — that CRD is gone; the patches match nothing. Add users via the pguser template instead.
 - `healthChecks` in `clusters/default/ks.yaml` + `clusters/home/ks.yaml` still reference `PostgresCluster` — switch them to `postgresql.cnpg.io/v1 Cluster` when editing those files.
 - `template/podmonitor.yaml` (Crunchy pod labels), `app/prometheusrule-alerts.yaml` (PGO metrics), the legacy Crunchy half of `template/netpol.yaml` + `app/netpol.yaml` (`crunchy-pgo` namespace policies), and the `crunchy-pgo` namespace itself.
+- `template/dump-local.yaml` still targets PGO: its host is `pg-<cluster>-${PG_DUMP_FROM:=pgbouncer}` (CNPG creates only `-rw`, `-ro` and `-r` Services), its Secret is `pg-<cluster>-pguser-<user>` with key `user` (CNPG Secrets are `pg-<cluster>-pguser-<user>-cnpg` or `pg-<cluster>-app`, key `username`), and it carries the Crunchy cluster label. Port it in place; do not add a second dump job elsewhere.
 - Substitutions no longer read by the CNPG template: `PG_CONFIG_VERSION`, `PGBOUNCER_REPLICAS` (there is no pgBouncer in the CNPG setup).
 - `template/s3.yaml`'s ExternalSecret (`pg-<cluster>-s3-crunchy`, `s3-rgw.conf`) is the Crunchy consumer; CNPG reads the ObjectBucketClaim Secret keys directly. `template/nfs.yaml` (NFS WAL PV) is unused — WAL lives on `local-xfs`.
 - `kube/templates/test/app/hr.yaml`'s DB example (`pg-default-pguser-<app>` + `pgbouncer-uri` key) is PGO-era; the current shared-cluster Secret is `pg-<cluster>-pguser-<user>-cnpg` with `username`/`password` keys.
