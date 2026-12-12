@@ -194,6 +194,7 @@ func check(t *testing.T, i inventory) findings {
 	databases(i, f)
 	backups(i, f)
 	gateway(i, f)
+	ownership(i, f)
 	return f
 }
 
