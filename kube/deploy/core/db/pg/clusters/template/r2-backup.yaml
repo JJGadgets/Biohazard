@@ -1,0 +1,121 @@
+---
+# Daily pg_dumpall -> age (PQC) -> rclone rcat (crypt) -> R2 backup of this cluster.
+# Rendered once per cluster by its owning Kustomization. Docs: .agents/cnpg.md.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pg-${PG_APP_NAME}-r2-backup
+  namespace: "${PG_APP_NS}"
+  labels:
+    app.kubernetes.io/name: pg-backup
+    app.kubernetes.io/instance: pg-${PG_APP_NAME}
+spec:
+  schedule: "0 5 * * *" # Daily 05:00 SGT. Misses barman (00:00 UTC = 08:00 SGT) and dump-local (06:00 SGT).
+  timeZone: "Asia/Singapore"
+  concurrencyPolicy: "Forbid" # Never run two backups of one cluster at once.
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 3600 # Kill a hung backup after 1 hour.
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: pg-backup
+            app.kubernetes.io/instance: pg-${PG_APP_NAME}
+            db.home.arpa/pg: pg-${PG_APP_NAME} # Opt in to netpol: egress to this cluster on 5432.
+            egress.home.arpa/r2: allow # Opt in to netpol: egress to R2 on 443.
+        spec:
+          automountServiceAccountToken: false # No Kubernetes API access needed.
+          enableServiceLinks: false
+          restartPolicy: "OnFailure"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: "RuntimeDefault"
+          containers:
+            - name: backup
+              image: ghcr.io/jjgadgets/pg-backup:1.0.0 # TODO(owner): pin the digest after the first image build.
+              imagePullPolicy: "IfNotPresent"
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  set -o pipefail
+                  pg_dumpall --no-password --clean --if-exists | age --recipient "$AGE_RECIPIENT" | rclone rcat "crypt:pg-${PG_APP_NAME}/$(date -u +%Y%m%dT%H%M%SZ).sql.age"
+              envFrom:
+                - secretRef:
+                    name: pg-${PG_APP_NAME}-backup # Age recipient + rclone config, synced from 1Password.
+              env:
+                - name: PGHOST
+                  value: "pg-${PG_APP_NAME}-rw.${PG_APP_NS}.svc.cluster.local" # Primary read-write service.
+                - name: PGPORT
+                  value: "5432"
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef:
+                      name: pg-${PG_APP_NAME}-superuser # Created by CNPG when enableSuperuserAccess is true.
+                      key: username
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: pg-${PG_APP_NAME}-superuser
+                      key: password
+                - name: AGE_PQC_REQUIRED
+                  value: "YES" # age refuses any recipient that is not post-quantum.
+                - name: HOME
+                  value: "/tmp" # Writable home dir. The root filesystem is read-only.
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 64Mi
+                limits:
+                  cpu: 1000m
+                  memory: 1Gi
+          volumes:
+            - name: tmp
+              emptyDir: {}
+---
+# yaml-language-server: $schema=https://crds.jank.ing/external-secrets.io/externalsecret_v1beta1.json
+# Sync the pg-backup 1Password item into this namespace.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: pg-${PG_APP_NAME}-backup
+  namespace: "${PG_APP_NS}"
+spec:
+  refreshInterval: "1h"
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: 1p
+  dataFrom:
+    - extract:
+        key: "pg-backup - ${CLUSTER_NAME}"
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: pg-${PG_APP_NAME}-backup
+    template:
+      type: Opaque
+      data:
+        AGE_RECIPIENT: "{{ .age_recipient }}" # PQC public recipient (age1pq1...).
+        RCLONE_CONFIG_R2_TYPE: "s3"
+        RCLONE_CONFIG_R2_PROVIDER: "Cloudflare"
+        RCLONE_CONFIG_R2_REGION: "auto"
+        RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true" # The R2 token has no bucket-level API.
+        RCLONE_CONFIG_R2_ENDPOINT: "{{ .r2_endpoint }}"
+        RCLONE_CONFIG_R2_ACCESS_KEY_ID: "{{ .r2_access_key_id }}"
+        RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: "{{ .r2_secret_access_key }}"
+        RCLONE_CONFIG_CRYPT_TYPE: "crypt"
+        RCLONE_CONFIG_CRYPT_REMOTE: "r2:${CLUSTER_NAME}-pg-backup" # The R2 bucket; the owner may rename it here.
+        RCLONE_CONFIG_CRYPT_PASSWORD: "{{ .rclone_crypt_password }}" # Must stay stable forever.
