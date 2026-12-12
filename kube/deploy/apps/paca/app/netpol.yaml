@@ -27,7 +27,11 @@ spec:
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: paca
-    # agent-runner manages the sandbox pods
+    # agent-runner manages the sandbox pods; only goose serve is reachable
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: paca-sandbox
+      toPorts:
+        - ports:
+            - port: "3284"
+              protocol: TCP

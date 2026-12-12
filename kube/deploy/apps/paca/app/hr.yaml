@@ -119,6 +119,12 @@ spec:
                 value:
                   name: TZ
                   value: "${CONFIG_TZ}"
+              - op: add # no k8s API access needed; scaffold hardening defaults
+                path: /spec/template/spec/automountServiceAccountToken
+                value: false
+              - op: add
+                path: /spec/template/spec/enableServiceLinks
+                value: false
           - target:
               group: apps
               version: v1
@@ -161,6 +167,12 @@ spec:
                 value:
                   name: TZ
                   value: "${CONFIG_TZ}"
+              - op: add # no k8s API access needed; scaffold hardening defaults
+                path: /spec/template/spec/automountServiceAccountToken
+                value: false
+              - op: add
+                path: /spec/template/spec/enableServiceLinks
+                value: false
           - target:
               group: apps
               version: v1
@@ -172,4 +184,34 @@ spec:
                 value:
                   name: TZ
                   value: "${CONFIG_TZ}"
-          # paca-web is skipped: its pod spec has no env array, so a JSON6902 add to /env/- would fail
+              - op: add # no k8s API access needed; scaffold hardening defaults
+                path: /spec/template/spec/automountServiceAccountToken
+                value: false
+              - op: add
+                path: /spec/template/spec/enableServiceLinks
+                value: false
+          - target:
+              group: apps
+              version: v1
+              kind: Deployment
+              name: paca-web
+            patch: |-
+              - op: add # no k8s API access needed; scaffold hardening defaults
+                path: /spec/template/spec/automountServiceAccountToken
+                value: false
+              - op: add
+                path: /spec/template/spec/enableServiceLinks
+                value: false
+          - target:
+              group: apps
+              version: v1
+              kind: StatefulSet
+              name: paca-valkey
+            patch: |-
+              - op: add # no k8s API access needed; scaffold hardening defaults
+                path: /spec/template/spec/automountServiceAccountToken
+                value: false
+              - op: add
+                path: /spec/template/spec/enableServiceLinks
+                value: false
+          # paca-web has no env ops: its pod spec has no env array, so a JSON6902 add to /env/- would fail
