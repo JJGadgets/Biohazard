@@ -36,7 +36,7 @@ Existing dedicated example: **`pg-authentik`** (Authentik — core identity serv
 | `kube/deploy/core/db/pg/ns.yaml` | Namespaces: `cnpg` (operator), `crunchy-pgo` (legacy, inert), `pg` (shared clusters) |
 | `kube/deploy/core/db/pg/app/hr.yaml` | CNPG operator + `plugin-barman-cloud` plugin: OCIRepository + HelmRelease, chart tags pinned, cosign-verified |
 | `kube/deploy/core/db/pg/app/` | Operator netpols, ES PushSecret RBAC (`rbac-pushsecret.yaml`), legacy NFS StorageClasses, legacy Crunchy alerts |
-| `kube/deploy/core/db/pg/clusters/template/` | Cluster template: `Cluster`, `ObjectStore`, `ScheduledBackup`, per-update `Backup`s, netpols, S3 creds, NAS dump CronJob |
+| `kube/deploy/core/db/pg/clusters/template/` | Cluster template: `Cluster`, `ObjectStore`, `ScheduledBackup`, per-update `Backup`s, netpols, S3 creds, NAS dump CronJob, R2 backup CronJob + ExternalSecret (`r2-backup.yaml`), backup image `Dockerfile` |
 | `kube/deploy/core/db/pg/clusters/template/pguser/` | Per-app database onboarding: password generator, `Database`, `DatabaseRole`, SecretStore + PushSecrets into the app namespace |
 | `kube/deploy/core/db/pg/clusters/default/` | `pg-default` shared cluster: ks.yaml renders the template with substitutions + patches |
 | `kube/deploy/core/db/pg/clusters/home/` | `pg-home` shared cluster: same pattern |
@@ -50,8 +50,8 @@ Runtime facts (all from the template unless noted):
 - **Upgrades**: `primaryUpdateStrategy: unsupervised` + `primaryUpdateMethod: switchover` — image updates roll via primary switchover, no manual intervention.
 - **Storage**: data and WAL on `local-xfs` (democratic-csi XFS; override with `PG_SC`). Defaults: 10Gi data (`PG_CONFIG_SIZE`), 20Gi WAL (`PG_CONFIG_SIZE_WAL`), requests 50m/512Mi, limits 2/2Gi (`PG_CPU_*`/`PG_MEM_*`).
 - **Scheduling**: required pod anti-affinity + nodeAffinity pinning instances to control-plane nodes.
-- **Backups**: barman-cloud plugin → Rook-Ceph RGW ObjectStore (`s3://pg-<cluster>/cnpg/`, 30d retention, WAL lz4 / data bzip2). Daily `ScheduledBackup` at midnight (`target: prefer-standby`). Per-image-update `Backup` pair (barman + volumeSnapshot) keyed to `PG_APP_CURRENT_VERSION`. Nightly `pg_dump` CronJob to NAS. See [Backups and restore](#backups-and-restore).
-- **Flux wiring**: `1-core-db-pg-app` (operator; `wait: false`, `prune: false`) → `1-core-db-pg-clusters-default` / `1-core-db-pg-clusters-home` (each `dependsOn` the operator, `1-core-storage-democratic-csi-local-hostpath`, `1-core-secrets-es-k8s`).
+- **Backups**: barman-cloud plugin → Rook-Ceph RGW ObjectStore (`s3://pg-<cluster>/cnpg/`, 30d retention, WAL lz4 / data bzip2). Daily `ScheduledBackup` at midnight (`target: prefer-standby`). Per-image-update `Backup` pair (barman + volumeSnapshot) keyed to `PG_APP_CURRENT_VERSION`. Nightly `pg_dump` CronJob to NAS. Daily `pg_dumpall` → age (PQC) → rclone crypt CronJob to Cloudflare R2 (`r2-backup.yaml`), rendered per cluster by its owning Kustomization. See [Backups and restore](#backups-and-restore).
+- **Flux wiring**: `1-core-db-pg-app` (operator; `wait: false`, `prune: false`) → `1-core-db-pg-clusters-default` / `1-core-db-pg-clusters-home` (each `dependsOn` the operator, `1-core-storage-democratic-csi-local-hostpath`, `1-core-secrets-es-k8s`, `1-core-secrets-es-1p`).
 
 ## Consuming a shared cluster
 
@@ -181,6 +181,7 @@ spec:
     - name: 1-core-db-pg-app # CNPG operator + barman plugin
     - name: 1-core-storage-democratic-csi-local-hostpath # local-xfs StorageClass
     - name: 1-core-secrets-es-k8s # ObjectBucketClaim → S3 credentials
+    - name: 1-core-secrets-es-1p # R2 backup ExternalSecret → ClusterSecretStore 1p
   postBuild:
     substitute:
       PG_APP_NAME: &app "authentik" # renders cluster pg-authentik
@@ -193,7 +194,7 @@ spec:
       PG_APP_CURRENT_VERSION: "ghcr.io/goauthentik/server:2026.5.10@sha256:546bf46…" # per-update backup trigger
 ```
 
-The template renders, in `PG_APP_NS`: `Cluster pg-<app>`, `ObjectStore pg-<app>` (bucket via `ObjectBucketClaim pg-<app>-s3` on the `rgw-<CLUSTER_NAME>` StorageClass), `ScheduledBackup`, per-update `Backup` pair, netpols, and the NAS dump CronJob.
+The template renders, in `PG_APP_NS`: `Cluster pg-<app>`, `ObjectStore pg-<app>` (bucket via `ObjectBucketClaim pg-<app>-s3` on the `rgw-<CLUSTER_NAME>` StorageClass), `ScheduledBackup`, per-update `Backup` pair, netpols, the NAS dump CronJob, and the R2 backup CronJob + ExternalSecret (`r2-backup.yaml`).
 
 ### Step 2 — first bootstrap (critical)
 
@@ -237,7 +238,27 @@ Every rendered cluster brings (from `template/netpol.yaml`):
 - **ScheduledBackup**: daily at 00:00, `method: plugin` (barman-cloud), `target: prefer-standby`.
 - **Per-update Backups**: the template renders a `Backup` pair (barman + volumeSnapshot) whose name embeds a short key derived from `PG_APP_CURRENT_VERSION` (the digest of the app's pinned image ref). Bumping that substitution in the consuming ks.yaml creates new Backup objects → a fresh backup on every app image update (same trigger idea as VolSync's `VS_APP_CURRENT_VERSION`). Dedicated clusters set it to their app image; shared clusters with many apps use a zero-digest placeholder (`@sha256:000…`) or omit it.
 - **NAS dumps**: `dump-local` CronJob runs daily 06:00 Asia/Singapore, `pg_dump`s via `prodrigestivill/postgres-backup-local` into the TrueNAS share (`pg-<cluster>-<db>-dump-local` PV/PVC). `PG_DUMPALL`/`PG_DUMP_FROM` substitutions control dump scope and host (shared clusters set `PG_DUMP_FROM: primary`).
+- **R2 (off-cluster logical copy)**: `r2-backup.yaml` renders one CronJob per cluster — daily 05:00 Asia/Singapore, `pg_dumpall` as superuser (`--clean --if-exists`) → `age` (PQC, `AGE_PQC_REQUIRED=YES`) → `rclone rcat` through the crypt backend into bucket `<CLUSTER_NAME>-pg-backup` under the `pg-<cluster>/` prefix. Expiration is R2 lifecycle rules only — the job deletes nothing, and a missed run is skipped (no `startingDeadlineSeconds`; acceptable for a daily backup). The 1Password item `"pg-backup - <CLUSTER_NAME>"` (fields `age_recipient`, `r2_endpoint`, `r2_access_key_id`, `r2_secret_access_key`, `rclone_crypt_password`) syncs through ClusterSecretStore `1p` into Secret `pg-<cluster>-backup`, rendered by the same file. Adding a cluster needs little here: the template renders the backup automatically. The cluster ks.yaml must carry the substitution block and the `enableSuperuserAccess: true` patch that the three existing clusters carry — without it the operator creates no superuser Secret, and pg_dumpall fails on the first run. The rendered pod opts into the existing netpols via the labels `db.home.arpa/pg` and `egress.home.arpa/r2`.
 - **Restore / ad-hoc access** (`.taskfiles/pg/`): `task pg:cnpg-rw APP=<app> -- <cmd>` (runs against the current primary), `task pg:adminer APP=<app>` (adminer sidecar on the primary via netshoot), `task pg:cnpg-restore APP=<app> DUMP=<file>` (pg_restore into the primary). CNPG-native restore: `bootstrap.recovery` from the ObjectStore or a `Backup`/`VolumeSnapshot` — see upstream docs.
+
+**R2 backup owner to-dos** (first runs fail loudly until done; failures are self-healing, nothing is lost):
+
+1. Create the R2 bucket `<CLUSTER_NAME>-pg-backup` (bucket names are globally unique on R2). Renaming it later: edit the single `RCLONE_CONFIG_CRYPT_REMOTE` line in `template/r2-backup.yaml`.
+2. Add an R2 lifecycle rule (expire objects by age or prefix) — the only purge path.
+3. Create the 1Password item `pg-backup - <CLUSTER_NAME>` with the five fields above. Generate `age_recipient` offline with `age-keygen` v1.4.0 (PQC recipient `age1pq1...`; the private identity never enters the cluster). Generate `rclone_crypt_password` with `openssl rand -base64 48` — it must stay stable forever; rotation orphans every existing backup.
+4. Build and push `ghcr.io/jjgadgets/pg-backup:1.0.0` from `template/Dockerfile`; make the package public (the job uses no imagePullSecret).
+5. Pin the image digest in `template/r2-backup.yaml` (by hand, or let Renovate pin it).
+
+**R2 restore**:
+
+```bash
+rclone lsf crypt:<cluster> # list objects
+rclone cat crypt:<cluster>/<object> | age --decrypt --identity <offline-identity> | psql "host=pg-<cluster>-rw.<ns>.svc.cluster.local user=postgres dbname=postgres"
+```
+
+Take the password from the `pg-<cluster>-superuser` Secret. The dump replays DROP statements (`--clean --if-exists`) — prefer restoring into a fresh cluster or a maintenance window. CNPG-native restore tooling is untouched.
+
+**R2 known deviations**: apk rclone (1.76.0) lags upstream (1.76.1) — accepted; Alpine digest bumps close the gap. apk package versions are unpinned inside the pinned alpine:3.25 base. The image digest is unpinned until the owner's first build (TODO in `r2-backup.yaml`).
 
 ## Monitoring
 
@@ -255,7 +276,6 @@ Every rendered cluster brings (from `template/netpol.yaml`):
 The PGO→CNPG migration left inert artifacts. Do not copy these patterns, and update them to CNPG equivalents when you touch the files:
 
 - `users:` patches in `clusters/default/ks.yaml`, `clusters/home/ks.yaml` and `apps/authentik/ks.yaml` target `postgres-operator.crunchydata.com/v1beta1 PostgresCluster` — that CRD is gone; the patches match nothing. Add users via the pguser template instead.
-- `healthChecks` in `clusters/default/ks.yaml` + `clusters/home/ks.yaml` still reference `PostgresCluster` — switch them to `postgresql.cnpg.io/v1 Cluster` when editing those files.
 - `template/podmonitor.yaml` (Crunchy pod labels), `app/prometheusrule-alerts.yaml` (PGO metrics), the legacy Crunchy half of `template/netpol.yaml` + `app/netpol.yaml` (`crunchy-pgo` namespace policies), and the `crunchy-pgo` namespace itself.
 - Substitutions no longer read by the CNPG template: `PG_CONFIG_VERSION`, `PGBOUNCER_REPLICAS` (there is no pgBouncer in the CNPG setup).
 - `template/s3.yaml`'s ExternalSecret (`pg-<cluster>-s3-crunchy`, `s3-rgw.conf`) is the Crunchy consumer; CNPG reads the ObjectBucketClaim Secret keys directly. `template/nfs.yaml` (NFS WAL PV) is unused — WAL lives on `local-xfs`.
@@ -266,5 +286,6 @@ The PGO→CNPG migration left inert artifacts. Do not copy these patterns, and u
 - **Least privilege**: per-app non-superuser role, no `createdb`/`createrole`, owning only its own database (pguser template enforces all of this). Apps never use the postgres role. Superuser access IS enabled on pg-default, pg-home and pg-authentik (`enableSuperuserAccess: true`) so the R2 backup CronJobs can run pg_dumpall with globals; the operator then creates the `pg-<cluster>-superuser` Secret.
 - **Secret hygiene**: passwords are generated in-cluster (external-secrets `Password`), never committed, and delivered to app namespaces via PushSecret with `deletionPolicy: Retain`. Dedicated-cluster `-app` Secrets are operator-managed.
 - **Encryption**: TLS with the cluster CA — `verify-ca` + `sslrootcert` where the app supports it (immich), `require` minimum (authentik). Intra-cluster traffic does not require TLS per AGENTS.md, but the CA/TLS pattern is the standard for shared clusters because the CA is already pushed to app namespaces.
+- **Backup encryption**: R2 backups are doubly encrypted — an age PQC envelope (`AGE_PQC_REQUIRED=YES`, private identity offline) plus the rclone crypt layer. R2 credentials are least-privilege (Object Read & Write, bucket-scoped) and arrive only via ExternalSecret.
 - **Default-deny networking**: the database is reachable only from pods carrying the `db.home.arpa/pg` label, on port 5432 only.
 - **Blast radius**: dedicated clusters for AI/agent apps and core services also contain credential scope, resource exhaustion and upgrade/restore lifecycles — one more reason the decision rule prefers them for those workloads.
