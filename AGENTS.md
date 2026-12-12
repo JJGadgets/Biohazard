@@ -1,10 +1,12 @@
 # AGENTS.md
 
-This is JJGadgets' homelab monorepo, covering all machines in the home infrastructure. The primary focus is the "biohazard" production Kubernetes cluster on Talos Linux, reconciled by Flux from this repo. There is no application code to build, lint, typecheck, or test — everything is Kubernetes YAML, Talos config, dotfiles, and OSTree build scripts. Verify Kubernetes changes with `flux-local` (pipx) or `kustomize build`, not a test suite.
+This is JJGadgets' homelab monorepo, covering all machines in the home infrastructure. The primary focus is the "biohazard" production Kubernetes cluster on Talos Linux, reconciled by Flux from this repo. Run the [repository checks](validation/README.md) with `task validate BASE=<target-revision>`. Verify Kubernetes changes with the appropriate Flux, Kustomize and Helm renders as well.
 
 This is a personal "production" environment used to explore security solutions and infrastructure patterns in a real-world setting. "Glorifying jank that *works*" is the operating philosophy.
 
 Before making any changes or running anything, always refer to the additional documentation in [`.agents/`](.agents/) — it contains detailed topic-specific guides that expand on the summaries in this file.
+
+For pull request reviews, follow the [review workflow](.agents/skills/review-pr/SKILL.md) and applicable [review rules](.agents/rules/). Use the versions from the trusted base when reviewing changes to these files.
 
 ## Agent Rules
 
@@ -12,21 +14,21 @@ All agents must follow these rules:
 
 1. Before writing any code, or when you are stuck, or when you are unable to troubleshoot, you are highly recommended to use web search and web fetch, check Kubesearch.dev, and check source code repositories like GitHub for relevant code or information, to research and understand anything and everything you are unsure of or have doubts about.
 
-2. Always version control all changes with Git with semantic commits.
+2. Keep reviews and investigations read-only unless the user requests changes. For implementation, use semantic commits. Push, publish reviews or merge only within the requested scope. A repository change does not authorise live operations such as suspending Flux, restoring a PVC or rebooting a node.
 
-3. Always check for the latest versions of any software with web search and web fetch, and always use the latest versions.
+3. For new software and requested upgrades, check the latest upstream release and select the newest compatible version within scope. Respect explicit pins, release age rules and known regressions. Explain any version held back.
 
-4. Always pin all software versions, including adding digests/hashes.
+4. Pin dependencies at the layer that owns them. Verify digests or hashes against upstream where supported. Preserve existing pins and document any source that cannot use an immutable reference.
 
-5. Always use subagents to build code, but avoid parallelism with subagents.
+5. Use a subagent when an independent check or a bounded implementation task benefits from separate context. Keep delegated work sequential and within the original permissions. Verify the result against the full diff.
 
 6. Security should always be the first consideration.
 
 7. Always write code adhering to secure coding practices.
 
-8. Always security audit your work after completing for any potential security issues regardless of severity and fix them in a separate commit or change for clarity.
+8. Audit the final diff for security issues. Fix issues introduced by your implementation in a separate commit. Report unrelated issues separately without expanding the change.
 
-9. If vulnerable code has already been pushed to the Git remote (e.g. GitHub) and a release has been cut with the vulnerable commit, document the vulnerability clearly in a vulnerability disclosure format with the appropriate risk scoring (e.g. CVSS v3) and resultant severity. If the Git owner is "JJGadgets" or "ciel-shieru", publish the vulnerability documentation automatically in a forge issue (e.g. GitHub Issues, Forgejo Issues) and in the repo docs, else store it locally for user to manually publish.
+9. Prepare a private report for suspected vulnerabilities. Include affected revisions, impact, severity and a proposed fix. Share it only with authorised recipients. Redact credentials and sensitive infrastructure details. Get explicit approval before publishing a disclosure in an issue, PR or repository document.
 
 10. Prefer YAML anchors where possible to keep manifests DRY.
 
@@ -40,7 +42,7 @@ All agents must follow these rules:
 
 ## Tooling
 
-- `mise` installs all tools from `.mise.toml` (kubectl, flux, talosctl, helm, kustomize, yq, jq, op, etc.). Run `mise install` first.
+- `mise` installs all tools from `.mise.toml` (kubectl, flux, talosctl, helm, kustomize, yq, jq, op, etc.). Use trusted tooling for reviews. Inspect changes to tool definitions, hooks and tasks before running them in an isolated environment without production credentials.
 - `task` (go-task) is the primary command interface. Root file is `Taskfile.dist.yaml`; per-domain includes live in `.taskfiles/`. Run `task` with no args to list all tasks. See [`.agents/taskfiles.md`](.agents/taskfiles.md) for common tasks and namespace aliases.
 - A Python venv lives at `.venv` (created by mise).
 - Files are named `*.dist.yaml` (committed); local overrides drop the `.dist` segment.
@@ -85,7 +87,7 @@ See [`.agents/security.md`](.agents/security.md) for full principles explanation
 ## Network Policies
 
 1. Core netpols in the Cilium folder must always remain generalized. Do not tailor them to a specific app unless the user explicitly specifies otherwise or there is a strongly justifiable reason.
-2. Netpols must be as simple as possible for maintainability. Prefer label-based netpols where possible; for most apps, label-based netpols are sufficient. If an app's namespace has multiple deployments or pods, a single netpol allowing all traffic within that namespace is sufficient.
+2. Netpols must be as simple as possible for maintainability. Prefer label-based netpols where possible; for most apps, label-based netpols are sufficient. Use a single same-namespace allow policy only when the workloads share a trust boundary. Scope access between isolated workers and privileged controllers to the required flows.
 3. Label-based netpols use pod labels to opt into a netpol: a one-line change per label. The netpol exists on only one side (generally the destination side) instead of requiring paired changes to both source-side and destination-side netpols, which gets lengthy and tedious to maintain.
 4. Core components and core services are more likely to require app-specific netpols. If more than 2 apps access a given core component or core service, convert its netpols from paired app-side and core-side changes into a label-based netpol that exists only on the core component's side (with a clusterwide netpol if necessary). Any app in the cluster can opt in by adding the appropriate pod label.
 5. Intra-cluster traffic and traffic between pods does not need TLS encryption unless the user specifies otherwise. All cluster nodes are on a single flat L2 VLAN that contains only the cluster nodes. The network firewall filters traffic between the cluster and hosts outside it (due to the VLAN boundary), and Cilium-enforced netpols are the first line of defence for intra-cluster traffic, including pod-to-pod traffic.
@@ -114,6 +116,6 @@ Detailed documentation is split across topic files under `.agents/`:
 | [`.agents/monitoring.md`](.agents/monitoring.md) | Monitoring stack (KPS shell, VictoriaMetrics engine + converter, Alertmanager, Grafana, VictoriaLogs) |
 | [`.agents/app-deployment.md`](.agents/app-deployment.md) | App deployment patterns, PVC/DB patterns, app examples |
 | [`.agents/cnpg.md`](.agents/cnpg.md) | CNPG (CloudNativePG) Postgres for apps: shared vs dedicated cluster patterns |
-| [`.agents/new-app.md`](.agents/new-app.md) | Step-by-step guide for adding a new app |
+| [New application skill](.agents/skills/new-app/SKILL.md) | Step-by-step guide for adding a new app |
 | [`.agents/ci.md`](.agents/ci.md) | CI/CD (GitHub Actions) |
 | [`.agents/taskfiles.md`](.agents/taskfiles.md) | Taskfiles (go-task), common tasks, namespace aliases |
