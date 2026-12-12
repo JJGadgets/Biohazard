@@ -1,0 +1,54 @@
+---
+name: Repository checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "kube/deploy/**"
+      - "AGENTS.md"
+      - ".agents/**"
+      - "validation/**"
+      - ".github/workflows/repository-checks.yaml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the proposed merge
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: proposed
+          persist-credentials: false
+
+      - name: Check out the corresponding base
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+
+      - name: Install Kustomize
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --output kustomize.tar.gz \
+            https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/v5.3.0/kustomize_v5.3.0_linux_amd64.tar.gz
+          echo '3ab32f92360d752a2a53e56be073b649abc1e7351b912c0fb32b960d1def854c  kustomize.tar.gz' | sha256sum --check
+          mkdir tools
+          tar -xzf kustomize.tar.gz -C tools kustomize
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+
+      - name: Compare manifests and instructions
+        working-directory: proposed/validation
+        env:
+          BASE_DIR: ${{ github.workspace }}/base
+        run: go test -mod=readonly -count=1 -v ./...

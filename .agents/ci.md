@@ -1,5 +1,6 @@
 # CI (GitHub Actions)
 
+- **Repository checks** — compare the proposed merge with the PR base using the Go fixtures, source manifests and three local Kustomize builds. The optional flate comparison runs separately.
 - **Flux Diff** — runs `flux-local` diff on PRs against `main`, then attempts to post the results as PR comments. Check the Kustomization and HelmRelease jobs separately. A failure while posting comments can hide a successful render, and one passing job says nothing about the other.
 - **Renovate** — hourly, opens PRs for dependency updates. Most automerge. Uses semantic commits with scopes like `oci/<image>`, `helm/<chart>`, `mise/<tool>`, `gha/<action>`.
 - **Flux Localhost Build** — rebuilds `kube/bootstrap/flux/flux-install-localhost-manifests.yaml` on Flux version bump, opens a PR.
