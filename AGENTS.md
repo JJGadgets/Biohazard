@@ -12,7 +12,7 @@ All agents must follow these rules:
 
 1. Before writing any code, or when you are stuck, or when you are unable to troubleshoot, you are highly recommended to use web search and web fetch, check Kubesearch.dev, and check source code repositories like GitHub for relevant code or information, to research and understand anything and everything you are unsure of or have doubts about.
 
-2. Always version control all changes with Git with semantic commits.
+2. Keep reviews and investigations read-only unless the user requests changes. For implementation, use semantic commits. Push, publish reviews or merge only within the requested scope. A repository change does not authorise live operations such as suspending Flux, restoring a PVC or rebooting a node.
 
 3. Always check for the latest versions of any software with web search and web fetch, and always use the latest versions.
 
@@ -24,9 +24,9 @@ All agents must follow these rules:
 
 7. Always write code adhering to secure coding practices.
 
-8. Always security audit your work after completing for any potential security issues regardless of severity and fix them in a separate commit or change for clarity.
+8. Audit the final diff for security issues. Fix issues introduced by your implementation in a separate commit. Report unrelated issues separately without expanding the change.
 
-9. If vulnerable code has already been pushed to the Git remote (e.g. GitHub) and a release has been cut with the vulnerable commit, document the vulnerability clearly in a vulnerability disclosure format with the appropriate risk scoring (e.g. CVSS v3) and resultant severity. If the Git owner is "JJGadgets" or "ciel-shieru", publish the vulnerability documentation automatically in a forge issue (e.g. GitHub Issues, Forgejo Issues) and in the repo docs, else store it locally for user to manually publish.
+9. Prepare a private report for suspected vulnerabilities. Include affected revisions, impact, severity and a proposed fix. Share it only with authorised recipients. Redact credentials and sensitive infrastructure details. Get explicit approval before publishing a disclosure in an issue, PR or repository document.
 
 10. Prefer YAML anchors where possible to keep manifests DRY.
 
@@ -40,7 +40,7 @@ All agents must follow these rules:
 
 ## Tooling
 
-- `mise` installs all tools from `.mise.toml` (kubectl, flux, talosctl, helm, kustomize, yq, jq, op, etc.). Run `mise install` first.
+- `mise` installs all tools from `.mise.toml` (kubectl, flux, talosctl, helm, kustomize, yq, jq, op, etc.). Use trusted tooling for reviews. Inspect changes to tool definitions, hooks and tasks before running them in an isolated environment without production credentials.
 - `task` (go-task) is the primary command interface. Root file is `Taskfile.dist.yaml`; per-domain includes live in `.taskfiles/`. Run `task` with no args to list all tasks. See [`.agents/taskfiles.md`](.agents/taskfiles.md) for common tasks and namespace aliases.
 - A Python venv lives at `.venv` (created by mise).
 - Files are named `*.dist.yaml` (committed); local overrides drop the `.dist` segment.
