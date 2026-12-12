@@ -16,9 +16,9 @@ All agents must follow these rules:
 
 2. Keep reviews and investigations read-only unless the user requests changes. For implementation, use semantic commits. Push, publish reviews or merge only within the requested scope. A repository change does not authorise live operations such as suspending Flux, restoring a PVC or rebooting a node.
 
-3. Always check for the latest versions of any software with web search and web fetch, and always use the latest versions.
+3. For new software and requested upgrades, check the latest upstream release and select the newest compatible version within scope. Respect explicit pins, release age rules and known regressions. Explain any version held back.
 
-4. Always pin all software versions, including adding digests/hashes.
+4. Pin dependencies at the layer that owns them. Verify digests or hashes against upstream where supported. Preserve existing pins and document any source that cannot use an immutable reference.
 
 5. Always use subagents to build code, but avoid parallelism with subagents.
 
