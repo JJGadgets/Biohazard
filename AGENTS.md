@@ -4,7 +4,24 @@ This is JJGadgets' homelab monorepo, covering all machines in the home infrastru
 
 This is a personal "production" environment used to explore security solutions and infrastructure patterns in a real-world setting. "Glorifying jank that *works*" is the operating philosophy.
 
-Before making any changes or running anything, always refer to the additional documentation in [`.agents/`](.agents/) — it contains detailed topic-specific guides that expand on the summaries in this file.
+## Start here
+
+1. Find your task in the table below. Edit the file it names. Read only the docs it names.
+2. Extend what exists. Do not make a new app, folder or Kustomization for something an existing template already owns. A feature for every Postgres cluster goes in the cluster template, not in a new app.
+3. If the template you must extend looks broken or legacy, fix it in place or ask the user. Do not build a replacement next to it.
+4. Before you commit, run `.agents/check.sh`. It must print `OK`. If it prints `FAIL`, do what the message says.
+
+| Task | Edit | Read |
+|------|------|------|
+| Add an app | `task k8s:newapp APP=<app> IMAGENAME=<img> IMAGETAG=<tag>`, then `kube/deploy/apps/<app>/` | [`.agents/skills/new-app/SKILL.md`](.agents/skills/new-app/SKILL.md) |
+| Give an app a Postgres database | an `<app>-db` Kustomization in `kube/deploy/apps/<app>/ks.yaml` | [`.agents/cnpg.md`](.agents/cnpg.md) |
+| Change all Postgres clusters (backups, dumps, jobs, settings) | `kube/deploy/core/db/pg/clusters/template/` | [`.agents/cnpg.md`](.agents/cnpg.md) |
+| Change one Postgres cluster | that cluster's `ks.yaml` (substitutions and patches only): `clusters/home/`, `clusters/default/`, `apps/authentik/` | [`.agents/cnpg.md`](.agents/cnpg.md) |
+| Let an app reach a service, or be reached | a pod label in `kube/deploy/apps/<app>/app/hr.yaml`; list the labels with `.agents/check.sh labels` | [`.agents/networking.md`](.agents/networking.md) |
+| Let many apps reach one service | one policy in the service's folder that selects a label, like `kube/deploy/apps/ntfy/app/netpol.yaml` | [`.agents/networking.md`](.agents/networking.md) |
+| Give an app a backed-up volume | an `<app>-pvc` Kustomization on `kube/deploy/core/storage/volsync/template/` | [`.agents/storage.md`](.agents/storage.md) |
+| Patch every HelmRelease or Kustomization | `kube/clusters/biohazard/flux/flux-repo.yaml` | [`.agents/flux.md`](.agents/flux.md) |
+| Deploy or remove an app or component | `kube/clusters/biohazard/flux/kustomization.yaml` | [`.agents/flux.md`](.agents/flux.md) |
 
 ## Agent Rules
 
@@ -18,7 +35,7 @@ All agents must follow these rules:
 
 4. Always pin all software versions, including adding digests/hashes.
 
-5. Always use subagents to build code, but avoid parallelism with subagents.
+5. Write the code yourself. Use subagents only to search or read, never to write files: a subagent does not see this file or the docs you read. Avoid parallelism with subagents.
 
 6. Security should always be the first consideration.
 
@@ -88,7 +105,8 @@ See [`.agents/security.md`](.agents/security.md) for full principles explanation
 2. Netpols must be as simple as possible for maintainability. Prefer label-based netpols where possible; for most apps, label-based netpols are sufficient. If an app's namespace has multiple deployments or pods, a single netpol allowing all traffic within that namespace is sufficient.
 3. Label-based netpols use pod labels to opt into a netpol: a one-line change per label. The netpol exists on only one side (generally the destination side) instead of requiring paired changes to both source-side and destination-side netpols, which gets lengthy and tedious to maintain.
 4. Core components and core services are more likely to require app-specific netpols. If more than 2 apps access a given core component or core service, convert its netpols from paired app-side and core-side changes into a label-based netpol that exists only on the core component's side (with a clusterwide netpol if necessary). Any app in the cluster can opt in by adding the appropriate pod label.
-5. Intra-cluster traffic and traffic between pods does not need TLS encryption unless the user specifies otherwise. All cluster nodes are on a single flat L2 VLAN that contains only the cluster nodes. The network firewall filters traffic between the cluster and hosts outside it (due to the VLAN boundary), and Cilium-enforced netpols are the first line of defence for intra-cluster traffic, including pod-to-pod traffic.
+5. To find the label for a path, run `.agents/check.sh labels`. It lists every opt-in label and the policy file that defines it.
+6. Intra-cluster traffic and traffic between pods does not need TLS encryption unless the user specifies otherwise. All cluster nodes are on a single flat L2 VLAN that contains only the cluster nodes. The network firewall filters traffic between the cluster and hosts outside it (due to the VLAN boundary), and Cilium-enforced netpols are the first line of defence for intra-cluster traffic, including pod-to-pod traffic.
 
 ## Conventions
 
@@ -114,6 +132,6 @@ Detailed documentation is split across topic files under `.agents/`:
 | [`.agents/monitoring.md`](.agents/monitoring.md) | Monitoring stack (KPS shell, VictoriaMetrics engine + converter, Alertmanager, Grafana, VictoriaLogs) |
 | [`.agents/app-deployment.md`](.agents/app-deployment.md) | App deployment patterns, PVC/DB patterns, app examples |
 | [`.agents/cnpg.md`](.agents/cnpg.md) | CNPG (CloudNativePG) Postgres for apps: shared vs dedicated cluster patterns |
-| [`.agents/new-app.md`](.agents/new-app.md) | Step-by-step guide for adding a new app |
+| [`.agents/skills/new-app/SKILL.md`](.agents/skills/new-app/SKILL.md) | Step-by-step guide for adding a new app |
 | [`.agents/ci.md`](.agents/ci.md) | CI/CD (GitHub Actions) |
 | [`.agents/taskfiles.md`](.agents/taskfiles.md) | Taskfiles (go-task), common tasks, namespace aliases |
