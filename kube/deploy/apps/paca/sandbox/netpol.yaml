@@ -1,0 +1,46 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: &app paca-sandbox
+  namespace: *app
+spec:
+  endpointSelector: {} # full default-deny for every sandbox pod
+  ingress:
+    # agent-runner is the only client of goose serve
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: paca
+            app.kubernetes.io/name: paca
+            app.kubernetes.io/component: agent-runner
+      toPorts:
+        - ports:
+            - port: "3284" # goose serve
+              protocol: TCP
+  egress:
+    # internet on 80/443 for LLM APIs, git, and registries; RFC1918 stays blocked
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            - 10.0.0.0/8
+            - 172.16.0.0/12
+            - 192.168.0.0/16
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+    # api callbacks and plugin bundles; DNS needs no rule (cluster default CCNP)
+    - toServices:
+        - k8sService:
+            serviceName: paca-api
+            namespace: paca
+        - k8sService:
+            serviceName: paca-gateway
+            namespace: paca
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP

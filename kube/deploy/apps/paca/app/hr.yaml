@@ -1,0 +1,175 @@
+---
+# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/helm.toolkit.fluxcd.io/helmrelease_v2.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: paca
+  namespace: paca
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: paca
+    namespace: paca
+  values:
+    publicUrl: "https://${APP_DNS_PACA}"
+    secrets:
+      existingSecret: paca-secrets # ExternalSecret composes 1Password + CNPG + OBC credentials
+    postgres:
+      enabled: false # dedicated CNPG cluster pg-paca replaces the bundled Postgres
+    valkey:
+      enabled: true
+      image:
+        repository: valkey/valkey
+        tag: "8-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f"
+      persistence:
+        enabled: true
+        size: 5Gi
+        storageClassName: file
+    rustfs:
+      enabled: false # Ceph RGW replaces the bundled RustFS
+    storage:
+      provider: rustfs # any provider except "s3" makes the API use path-style, which RGW needs
+      endpoint: "rook-ceph-rgw-${CLUSTER_NAME}.rook-ceph.svc:6953"
+      region: us-east-1
+      bucket: paca
+      useSSL: false
+    api:
+      image:
+        repository: ghcr.io/paca-ai/paca-api
+        tag: "0.22.3@sha256:ee03359737469830bf4d51a2ec12c54ff45ce9a070e099730e9ea832f3c7400e"
+      cookieSecure: true # TLS ends at envoy-internal
+      trustedProxyHops: 2 # envoy-internal and gateway Caddy each append XFF
+      plugins:
+        store: local
+        persistence:
+          enabled: true
+          accessMode: ReadWriteMany
+          storageClassName: file
+          size: 5Gi
+    web:
+      enabled: true
+      image:
+        repository: ghcr.io/paca-ai/paca-web
+        tag: "0.22.3@sha256:743dd4d7efc7895f821a37a7116347c2c816e0a57d9a04bf8e34dcbba7f09b09"
+    realtime:
+      replicaCount: 1
+      image:
+        repository: ghcr.io/paca-ai/paca-realtime
+        tag: "0.22.3@sha256:dbf998c51b2549d5ac9d105ba23f96591922a7cd6877f0f40b85732e362a4094"
+    agentRunner:
+      enabled: true
+      image:
+        repository: ghcr.io/paca-ai/paca-agent-runner
+        tag: "0.22.3@sha256:e78362536cbd1df78c4f2947c38716b8693b42af0fbf4d705dfd4def82c19681"
+      workerConcurrency: 2 # default 10 would allow 20 CPU / 40Gi sandbox bursts
+      sandbox:
+        backend: kubernetes
+        dockerInSandbox: false # avoids privileged docker:dind sidecars in the sandbox namespace
+        image:
+          repository: ghcr.io/paca-ai/paca-agent-server-goose
+          tag: "0.22.3@sha256:d337129c12c28bba64f69fc2998a61952870cc0c8d2e8b35349a642461ec67b4"
+        # namespace stays unset: the chart creates paca-sandbox and scopes its RBAC there
+        environments:
+          storageClassName: "" # cluster default StorageClass
+      sshBastion:
+        enabled: false # no per-environment NodePort root shell
+      portForward:
+        enabled: false # no per-environment NodePort exposure
+    gateway:
+      image:
+        repository: caddy
+        tag: "2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+      autoHttps: false # TLS ends at envoy-internal
+      service:
+        type: ClusterIP
+        port: 80
+    ingress:
+      enabled: false # HTTPRoute paca on envoy-internal replaces the chart Ingress
+    nfsProvisioner:
+      enabled: false # the cluster has a real RWX class (file)
+  postRenderers: # the chart has no pod label/hostAliases/env extension points; JSON6902 patches add them (llmkube precedent)
+    - kustomize:
+        patches:
+          - target:
+              group: apps
+              version: v1
+              kind: Deployment
+              name: paca-api
+            patch: |-
+              - op: add
+                path: /spec/template/metadata/labels/db.home.arpa~1pg
+                value: pg-paca
+              - op: add
+                path: /spec/template/metadata/labels/s3.home.arpa~1store
+                value: rgw-${CLUSTER_NAME}
+              - op: add
+                path: /spec/template/metadata/labels/authentik.home.arpa~1oidc
+                value: allow
+              - op: add
+                path: /spec/template/metadata/labels/egress.home.arpa~1github
+                value: allow
+              - op: add
+                path: /spec/template/spec/hostAliases
+                value:
+                  - ip: "${APP_IP_AUTHENTIK:=127.0.0.1}"
+                    hostnames:
+                      - "${APP_DNS_AUTHENTIK:=authentik}"
+              - op: add
+                path: /spec/template/spec/containers/0/env/-
+                value:
+                  name: TZ
+                  value: "${CONFIG_TZ}"
+          - target:
+              group: apps
+              version: v1
+              kind: Deployment
+              name: paca-agent-runner
+            patch: |-
+              - op: add
+                path: /spec/template/metadata/labels/db.home.arpa~1pg
+                value: pg-paca
+              - op: add
+                path: /spec/template/metadata/labels/s3.home.arpa~1store
+                value: rgw-${CLUSTER_NAME}
+              - op: add
+                path: /spec/template/metadata/labels/egress.home.arpa~1apiserver
+                value: allow
+              - op: add
+                path: /spec/template/spec/containers/0/env/-
+                value:
+                  name: TZ
+                  value: "${CONFIG_TZ}"
+          - target:
+              group: apps
+              version: v1
+              kind: Deployment
+              name: paca-gateway
+            patch: |-
+              - op: add
+                path: /spec/template/metadata/labels/ingress.home.arpa~1envoy-internal
+                value: allow
+              - op: add
+                path: /spec/template/metadata/labels/s3.home.arpa~1store
+                value: rgw-${CLUSTER_NAME}
+              - op: add
+                path: /spec/template/spec/containers/0/env/-
+                value:
+                  name: STORAGE_UPSTREAM # chart sets this only when bundled rustfs is enabled
+                  value: rook-ceph-rgw-${CLUSTER_NAME}.rook-ceph.svc:6953
+              - op: add
+                path: /spec/template/spec/containers/0/env/-
+                value:
+                  name: TZ
+                  value: "${CONFIG_TZ}"
+          - target:
+              group: apps
+              version: v1
+              kind: Deployment
+              name: paca-realtime
+            patch: |-
+              - op: add
+                path: /spec/template/spec/containers/0/env/-
+                value:
+                  name: TZ
+                  value: "${CONFIG_TZ}"
+          # paca-web is skipped: its pod spec has no env array, so a JSON6902 add to /env/- would fail
