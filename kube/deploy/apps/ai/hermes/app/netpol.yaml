@@ -1,0 +1,53 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: hermes
+  namespace: ai
+spec:
+  endpointSelector: # hermes-scoped: the ai namespace is shared with deeptutor
+    matchLabels:
+      app.kubernetes.io/name: hermes
+  ingress:
+    # same namespace; envoy-internal arrives via the ingress.home.arpa/envoy-internal label
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: ai
+  egress:
+    # same namespace
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: ai
+    # LLM and tool endpoints; llmkube, toolhive, github and pypi arrive via their opt-in labels
+    - toFQDNs:
+        - matchName: "brew.sh"
+        - matchPattern: "*.brew.sh"
+        - matchName: "openrouter.ai"
+        - matchPattern: "*.openrouter.ai"
+        - matchName: "nvidia.com"
+        - matchPattern: "*.nvidia.com"
+        - matchPattern: "*.*.nvidia.com"
+        - matchName: "opencode.ai"
+        - matchPattern: "*.opencode.ai"
+        - matchName: "openai.com"
+        - matchPattern: "*.openai.com"
+        - matchName: "chatgpt.com"
+        - matchPattern: "*.chatgpt.com"
+        - matchName: "parallel.ai"
+        - matchPattern: "*.parallel.ai"
+        - matchName: "duckduckgo.com"
+        - matchPattern: "*.duckduckgo.com"
+        - matchName: "nousresearch.com" # portal, inference-api, hermes-agent, welcome-api, assets
+        - matchPattern: "*.nousresearch.com"
+    # shared in-cluster agent services
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: memini
+        - matchLabels:
+            io.kubernetes.pod.namespace: searxng
+        - matchLabels:
+            io.kubernetes.pod.namespace: soft-serve
+        - matchLabels:
+            io.kubernetes.pod.namespace: continuwuity
+            app.kubernetes.io/name: continuwuity

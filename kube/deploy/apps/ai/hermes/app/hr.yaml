@@ -1,0 +1,171 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/app-template-5.0.1/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app hermes
+  namespace: &ns ai
+spec:
+  interval: 5m
+  chartRef:
+    kind: OCIRepository
+    name: *app
+    namespace: *ns
+  values:
+    controllers:
+      app:
+        type: deployment
+        replicas: 1
+        strategy: Recreate # The single replica exclusively owns its RWO data PVC
+        pod:
+          labels:
+            ingress.home.arpa/envoy-internal: allow
+            ai.internal/llmkube: allow
+            egress.internal/toolhive: allow
+            egress.home.arpa/github: allow
+            egress.home.arpa/pypi: allow
+            dns.home.arpa/l7: "true" # required for the FQDN egress in netpol.yaml
+          annotations:
+            ipam.cilium.io/ip-pool: vpn-vlan
+            ipam.cilium.io/require-pool-match: "true"
+        containers:
+          app:
+            image:
+              repository: docker.io/nousresearch/hermes-agent
+              tag: v1.0.2@sha256:08cb9e4a747055943ab6e7d9c3940c1a622cd032e7bf2f0c63cf9afcb080158a
+            args: # image CMD is empty; the gateway runs as the s6 main program
+              - gateway
+              - run
+            env: &env
+              TZ: "${CONFIG_TZ}"
+              HERMES_HOME: /opt/data
+              API_SERVER_ENABLED: "true"
+              API_SERVER_HOST: "0.0.0.0"
+              API_SERVER_PORT: "8642"
+              API_SERVER_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: hermes-secrets
+                    key: API_SERVER_KEY
+              # Image bin dirs first so the dropped CMD resolves hermes, then the /opt/data toolchain
+              PATH: "/opt/hermes/bin:/opt/hermes/.venv/bin:/opt/data/.local/bin:/opt/data/.local/share/mise/shims:/opt/data/go/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+              GOPATH: /opt/data/go
+              GRADLE_USER_HOME: /opt/data/.gradle
+            envFrom: &envFrom
+              - secretRef:
+                  name: hermes-secrets
+            securityContext: &sc
+              readOnlyRootFilesystem: true
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: "10m"
+                memory: 2Gi
+              limits:
+                cpu: "4"
+                memory: 8Gi # TUNE against observed usage; browser tooling and agent runs drive peaks
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health # unauthenticated on the api_server listener
+                    port: 8642
+                  periodSeconds: 10
+                  failureThreshold: 180 # first boot runs config migration, dependency refresh and plugin preflight
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: 8642
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: 8642
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+    service:
+      app:
+        controller: app
+        ports:
+          http:
+            port: 80
+            targetPort: 8642
+            protocol: HTTP
+            appProtocol: http
+    route:
+      app:
+        hostnames: ["${APP_DNS_HERMES:=hermes}"]
+        parentRefs:
+          - name: envoy-internal
+            namespace: ingress
+            sectionName: internal
+    persistence:
+      data:
+        existingClaim: hermes-data
+        globalMounts:
+          - subPath: data
+            path: /opt/data
+      misc:
+        existingClaim: agent-misc # migrated openclaw-misc copy, re-owned to 10000:10000 by the owner
+        globalMounts:
+          - subPath: brew
+            path: /home/linuxbrew
+          - subPath: mise
+            path: /opt/data/.local/share/mise
+          - subPath: go
+            path: /opt/data/go
+          - subPath: gradle
+            path: /opt/data/.gradle
+          - subPath: cache
+            path: /opt/data/.cache
+      tmp:
+        type: emptyDir
+        medium: Memory
+        sizeLimit: 2Gi
+        globalMounts:
+          - path: /tmp
+          - path: /run # s6 needs a writable /run; a non-root container cannot mount tmpfs
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      runtimeClassName: gvisor # switch to kata if the bundled Chromium needs a real kernel
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: &uid 10000 # the image's hermes build UID; the only non-root UID the image accepts
+        runAsGroup: *uid
+        fsGroup: *uid
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: { type: "RuntimeDefault" }
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: "fuckoff.home.arpa/{{ .Release.Name }}"
+                    operator: DoesNotExist
+    networkpolicies:
+      same-ns:
+        podSelector: {}
+        policyTypes: [Ingress, Egress]
+        rules:
+          ingress:
+            - from:
+                - podSelector: {}
+          egress:
+            - to:
+                - podSelector: {}
