@@ -1,0 +1,56 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: pr-reviewer-config
+  namespace: &ns pr-reviewer
+  labels: &l
+    app.kubernetes.io/name: pr-reviewer
+spec:
+  targetNamespace: *ns
+  commonMetadata:
+    labels: *l
+  path: ./kube/deploy/apps/pr-reviewer/config
+  dependsOn:
+    - name: crds
+      namespace: flux-system
+  healthChecks:
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: pr-reviewer-secrets
+      namespace: *ns
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: pr-reviewer-ids
+      namespace: *ns
+    - apiVersion: external-secrets.io/v1
+      kind: ExternalSecret
+      name: pr-reviewer-webhook
+      namespace: *ns
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: pr-reviewer-app
+  namespace: &ns pr-reviewer
+  labels:
+    app.kubernetes.io/name: pr-reviewer
+    substitution.flux.home.arpa/disabled: "true" # The app needs only its public GitHub App IDs and DNS names.
+spec:
+  targetNamespace: *ns
+  commonMetadata:
+    labels:
+      app.kubernetes.io/name: pr-reviewer
+  path: ./kube/deploy/apps/pr-reviewer/app
+  dependsOn:
+    - name: crds
+      namespace: flux-system
+    - name: pr-reviewer-config
+      namespace: *ns
+    - name: 1-core-db-pg-clusters-home
+      namespace: flux-system
+  postBuild:
+    substituteFrom:
+      - kind: Secret
+        name: pr-reviewer-ids
+        optional: false
