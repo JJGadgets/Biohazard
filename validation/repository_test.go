@@ -210,6 +210,7 @@ func TestRepository(t *testing.T) {
 	known := check(t, before)
 	current := check(t, after)
 	triggerRemovals(before, after, current)
+	storageChanges(before, after, current)
 	for _, issue := range slices.Sorted(maps.Keys(current)) {
 		if !known[issue] {
 			t.Error(issue)
