@@ -28,7 +28,7 @@ For an update, verify the [manual trigger](../kube/deploy/core/storage/volsync/t
 ## StorageClass selection guide
 
 - **Databases (CNPG Postgres)**: `local-xfs` (RWO, node-local, fast) — data + WAL; backed up via barman-cloud to RGW S3. Check [CNPG backup coverage](cnpg.md#backups-and-restore) before relying on NAS dumps.
-- **App data needing backups (RWX)**: `file` (CephFS 3-replica) + VolSync — e.g. Home Assistant config, OpenClaw data.
+- **App data needing backups (RWX)**: `file` (CephFS 3-replica) + VolSync — e.g. Home Assistant config.
 - **App data needing backups (RWO)**: `block` (RBD 3-replica) + VolSync — e.g. OpenClaw data PVC.
 - **Important mass storage (RWX, retain)**: `file-size-2` (CephFS 2-replica, Retain).
 - **Non-critical mass storage (RWX)**: `file-ec-2-1` (CephFS erasure-coded) — e.g. thumbnails, transcode, game server files. Cheap, no backup.
