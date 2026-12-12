@@ -41,7 +41,7 @@ Do not grant implicit cross-namespace access based only on network location. App
 
 - Application access requires authentication via Authentik — apps integrate via (1) native OIDC/OAuth2 (`authentik.home.arpa/oidc: allow` pod label), (2) forward-auth via Envoy Gateway SecurityPolicy, or (3) Authentik LDAP outposts
 - Sensitive UIs restricted by IP allowlists (Envoy SecurityPolicy `authorization` rules with `clientCIDRs`, e.g. OpenCode UI restricted to `IP_JJ_V4`)
-- Same-namespace traffic uses app-template's built-in Kubernetes NetworkPolicy as described in AGENTS.md
+- Apply the [same-namespace policy guidance](../AGENTS.md#network-policies) to workloads with equivalent privileges. Check the combined effect of app-template and Cilium policies.
 - Cross-namespace traffic requires explicit label-based allow rules — no implicit namespace trust
 
 ### Encryption at Trust Boundaries
