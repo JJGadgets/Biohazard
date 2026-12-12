@@ -1,0 +1,23 @@
+---
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotPolicy
+metadata:
+  name: "${PVC}-kopia"
+spec:
+  repository:
+    kind: Repository
+    name: "${PVC}-kopia"
+  copyMethod: Snapshot
+  volumeSnapshotClassName: "${SNAP:=file}"
+  sources:
+    - pvc:
+        name: "${PVC}"
+  retention:
+    keepDaily: ${DAILY:=14}
+    keepWeekly: ${WEEKLY:=8}
+  mover:
+    securityContext:
+      runAsUser: ${RUID:=1000}
+      runAsGroup: ${RGID:=1000}
+    podSecurityContext:
+      fsGroup: ${RFSG:=1000}
