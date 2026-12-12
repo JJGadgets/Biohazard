@@ -1,0 +1,82 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: paca-app
+  namespace: &ns paca
+  labels: &l
+    app.kubernetes.io/name: paca
+spec:
+  targetNamespace: *ns
+  commonMetadata:
+    labels: *l
+  path: ./kube/deploy/apps/paca/app
+  components:
+    - ../../../core/flux-system/alerts/template/
+  dependsOn:
+    - name: crds
+      namespace: flux-system
+    - name: paca-db
+  healthChecks:
+    - apiVersion: helm.toolkit.fluxcd.io/v2
+      kind: HelmRelease
+      name: paca
+      namespace: *ns
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: paca-db
+  namespace: &ns paca
+  labels: &l
+    kustomization.flux.home.arpa/helmpatches: "false"
+    app.kubernetes.io/name: paca
+spec:
+  targetNamespace: *ns
+  commonMetadata:
+    labels: *l
+  path: ./kube/deploy/core/db/pg/clusters/template
+  dependsOn:
+    - name: 1-core-db-pg-app
+      namespace: flux-system
+    - name: 1-core-storage-democratic-csi-local-hostpath
+      namespace: flux-system
+    - name: 1-core-secrets-es-k8s
+      namespace: flux-system
+  postBuild:
+    substitute:
+      PG_APP_NAME: &app paca # renders cluster pg-paca
+      PG_APP_NS: *app # dedicated clusters live in the app namespace
+      PG_DB_NAME: *app
+      PG_DB_USER: *app
+      PG_REPLICAS: "3"
+      PG_SC: local-xfs
+      PG_CONFIG_SIZE: 20Gi
+      PG_APP_CURRENT_VERSION: "ghcr.io/paca-ai/paca-api:0.22.3@sha256:ee03359737469830bf4d51a2ec12c54ff45ce9a070e099730e9ea832f3c7400e" # per-update backup trigger
+  patches:
+    - patch: |- # PHASE-1: a new cluster cannot recover-bootstrap from an empty bucket; PHASE-2 follow-up removes this patch after the first base backup
+        apiVersion: postgresql.cnpg.io/v1
+        kind: Cluster
+        metadata:
+          name: pg-paca
+        spec:
+          bootstrap: null
+          externalClusters: null
+      target:
+        group: postgresql.cnpg.io
+        kind: Cluster
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: paca-sandbox
+  namespace: &ns paca
+  labels: &l
+    app.kubernetes.io/name: paca
+spec:
+  targetNamespace: paca-sandbox # the chart creates this namespace; this KS only applies CNPs
+  commonMetadata:
+    labels: *l
+  path: ./kube/deploy/apps/paca/sandbox
+  dependsOn:
+    - name: paca-app
