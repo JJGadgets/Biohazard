@@ -16,7 +16,8 @@ Before implementing anything:
 2. Read `.agents/app-deployment.md` in full.
 3. Read `.agents/security.md`, `.agents/flux.md`, and `.agents/ci.md` in full.
 4. Read the applicable topic documentation:
-   - Storage, databases, S3, backups: `.agents/storage.md`
+   - Storage, S3 and backups — [storage guide](../../storage.md)
+   - PostgreSQL — [CNPG guide](../../cnpg.md), including cluster choice and first bootstrap
    - Networking and ingress: `.agents/networking.md`
    - Shared infrastructure: `.agents/core-components.md`
    - Monitoring: `.agents/monitoring.md`
@@ -26,8 +27,6 @@ Do not proceed to implementation until the mandatory references have been read.
 
 ## Deployment workflow
 
-# Adding a New App
-
 0. **Research first.** Before scaffolding, read and analyze the app's official documentation for its "container" or "Docker" deployment and configuration methods — look for supported environment variables, config file paths and formats, volumes/mounts, exposed ports, and required runtime privileges. Also search [kubesearch.dev](https://kubesearch.dev) for the app to find how other Kubernetes homelab users have deployed and configured it, and reference their patterns where appropriate. Prefer configuration via environment variables over config files where the app supports both. Inspect the exact image version's entrypoint, default UID/GID, writable paths, health endpoints, and configuration precedence. Check the current scaffold and multiple comparable active deployments before writing manifests.
 
 1. Read the current files under `kube/templates/test/`, including the chart source and Kustomizations. Match the actual chart version and schema (the scaffold's schema comment can lag behind its chart source). Remove unused example fields, components, secrets, mounts, labels and comments. Use `task k8s:newapp APP=<name> IMAGENAME=<img> IMAGETAG=<tag>` — the task automatically copies `kube/templates/test/` to `kube/deploy/apps/<name>/`, substituting `APPNAME`/`IMAGENAME`/`IMAGETAG`.
@@ -36,4 +35,4 @@ Do not proceed to implementation until the mandatory references have been read.
 4. Edit the generated files: set pod labels for netpol/ingress/auth opt-in, runtimeClassName, securityContext UID/GID, persistence (create `<app>-pvc` Kustomization for VolSync-backed PVC or inline PVC for misc), route (internal/external Gateway refs), service (LB if non-HTTP ports), optionally DB Kustomization.
 5. Add the app path to `kube/clusters/biohazard/flux/kustomization.yaml`.
 6. Identify only the required 1Password entries for secrets and vars, matching the keys referenced in `es.yaml` and `vars.yaml`. Do not create unnecessary secret resources.
-7. Validate the rendered application and cluster composition using the checks in [ci.md](ci.md). Commit and push to the requested branch. Flux reconciles changes only after they reach the configured source; Renovate tracks supported image/chart references.
+7. Validate the rendered application and cluster composition using the checks in [ci.md](../../ci.md). Push only when requested and confirm the target branch. Flux reconciles changes only after they reach the configured source; Renovate tracks supported image/chart references.
