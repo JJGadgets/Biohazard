@@ -226,16 +226,14 @@ spec:
             - key: ingress.home.arpa/envoy-external
               operator: In
               values: [allow]
-    # allow Flux notification-controller ingress
+    # allow Flux notification-controller ingress (receiver port 59292)
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: flux-system
             app: notification-controller
       toPorts:
         - ports:
-            - port: "9292"
-              protocol: TCP
-            - port: "80"
+            - port: "59292"
               protocol: TCP
 ---
 apiVersion: "cilium.io/v2"

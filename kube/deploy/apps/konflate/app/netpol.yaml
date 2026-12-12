@@ -1,0 +1,19 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: &app konflate
+  namespace: *app
+spec:
+  endpointSelector: {}
+  ingress:
+    # same namespace only; envoy/victoria access comes from clusterwide label policies
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: *app
+  egress:
+    # same namespace only; internet egress comes from labelled-allow-egress-internet
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: *app
