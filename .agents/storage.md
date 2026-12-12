@@ -23,9 +23,11 @@ StorageClasses (defined in `storageclass.yaml` + HR values):
 
 `kube/deploy/core/storage/volsync/template/` — template consumed by per-app `<app>-pvc` Kustomizations (label `pvc.home.arpa/volsync: "true"`). Creates a PVC (from ReplicationDestination bootstrap), two ReplicationSources: scheduled (cron `0 */12 * * *`) and on-image-update (manual trigger keyed to `VS_APP_CURRENT_VERSION`), both via Restic to Cloudflare R2. Mover pods use `egress.home.arpa/r2: allow` label. Cache uses `block` SC.
 
+For an update, verify the [manual trigger](../kube/deploy/core/storage/volsync/template/rsrc-r2.yaml) on the updates ReplicationSource. A previous mover can still show `Successful` while the new trigger is pending. Check [VolSync completion](https://github.com/backube/volsync/blob/v0.15.0/docs/usage/triggers.rst#L62-L81) against the exact requested value before relying on that backup.
+
 ## StorageClass selection guide
 
-- **Databases (CNPG Postgres)**: `local-xfs` (RWO, node-local, fast) — data + WAL; backed up via barman-cloud to RGW S3 (+ nightly NAS `pg_dump`), not VolSync.
+- **Databases (CNPG Postgres)**: `local-xfs` (RWO, node-local, fast) — data + WAL; backed up via barman-cloud to RGW S3. Check [CNPG backup coverage](cnpg.md#backups-and-restore) before relying on NAS dumps.
 - **App data needing backups (RWX)**: `file` (CephFS 3-replica) + VolSync — e.g. Home Assistant config, OpenClaw data.
 - **App data needing backups (RWO)**: `block` (RBD 3-replica) + VolSync — e.g. OpenClaw data PVC.
 - **Important mass storage (RWX, retain)**: `file-size-2` (CephFS 2-replica, Retain) — e.g. Immich library.
