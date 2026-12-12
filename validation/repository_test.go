@@ -90,6 +90,7 @@ func decode(t *testing.T, file string, data []byte) []resource {
 type inventory struct {
 	root      string
 	source    []resource
+	rendered  []resource
 	templates map[string][]resource
 }
 
@@ -190,6 +191,7 @@ func patches(i inventory, f findings) {
 func check(t *testing.T, i inventory) findings {
 	f := findings{}
 	patches(i, f)
+	databases(i, f)
 	return f
 }
 
@@ -199,6 +201,10 @@ func TestRepository(t *testing.T) {
 		t.Skip("set BASE_DIR to a clean checkout of the PR base")
 	}
 	before, after := load(t, base), load(t, "..")
+	if a, b := os.Getenv("BASE_RENDER"), os.Getenv("HEAD_RENDER"); a != "" || b != "" {
+		before.rendered = render(t, a)
+		after.rendered = render(t, b)
+	}
 	known := check(t, before)
 	current := check(t, after)
 	for _, issue := range slices.Sorted(maps.Keys(current)) {
@@ -233,5 +239,41 @@ spec:
 	patches(i, f)
 	if len(f) != 2 {
 		t.Fatal("edit to a stale patch was hidden")
+	}
+}
+
+func render(t *testing.T, path string) []resource {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := decode(t, "render", data)
+	if !slices.ContainsFunc(rs, func(r resource) bool { return r.template() == cluster }) {
+		t.Fatal("expected flate build ks output including the Postgres Kustomization")
+	}
+	return rs
+}
+
+func (i inventory) objects() []resource {
+	if i.rendered != nil {
+		return i.rendered
+	}
+	return i.source
+}
+
+func (r resource) sub(key string) string { return str(r.object, "spec.postBuild.substitute."+key) }
+
+func visit(v any, fn func(object)) {
+	switch m := v.(type) {
+	case object:
+		fn(m)
+		for _, child := range m {
+			visit(child, fn)
+		}
+	case []any:
+		for _, child := range m {
+			visit(child, fn)
+		}
 	}
 }
