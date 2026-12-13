@@ -32,7 +32,7 @@ All agents must follow these rules:
 
 11. Comments must be one-liners on the same line as the target line they apply to, and must follow ASD-STE100 standards.
 
-12. Before implementing, inspect the current upstream baseline, the actual repository files, the relevant templates, comparable deployments, and shared infrastructure. Verify assumptions against the exact upstream version and its source, chart schema, CRDs, and runtime behavior where applicable. The current manifests take precedence over outdated examples.
+12. Before implementing, inspect the current upstream baseline, the actual repository files, the relevant templates, comparable deployments, and shared infrastructure. Verify assumptions against the exact upstream version and its source, chart schema, CRDs, and runtime behavior where applicable. The current manifests take precedence over outdated examples. `kube/templates/test/` is the canonical structure for new apps: existing apps are reference and inspiration only, and where an existing app's structure differs from the template the template overrules it — any deviation requires explicit justification in the PR. The KS-namespace convention is part of the canonical structure: Flux resolves `postBuild.substituteFrom` references in the namespace of the referring Kustomization, so a Kustomization rendering app manifests (`spec.path` under `kube/deploy/apps/`) outside `flux-system` requires a `vars.yaml` provider syncing `biohazard-vars` into that namespace (app dir wired into `kustomization.yaml`, shared parent dir, or `_deps` tree), while a Kustomization in `flux-system` uses the cluster-wide `biohazard-vars`/`biohazard-secrets` directly. `task k8s:conformance` and the App Conformance CI workflow enforce this.
 
 13. Keep changes within the requested scope. Prefer native application or operator features, existing repository components, and declarative configuration. Do not introduce custom scripts, controllers, sidecars, shared infrastructure changes, or unrelated upgrades without a demonstrated need. Preserve existing behavior and tuning unless the task requires a change.
 
@@ -99,6 +99,7 @@ See [`.agents/security.md`](.agents/security.md) for full principles explanation
 - All network access is default-deny except explicit shared allowances; apps must opt into necessary paths using existing labels or narrowly scoped policies.
 - Prefer defense-in-depth: user namespaces or gvisor/kata runtime isolation as appropriate + CiliumNetworkPolicy + Authentik auth + TLS hardening + security headers.
 - App images are pinned with digests (`image.tag: version@sha256:...`); Renovate updates them.
+- New apps follow `kube/templates/test/` (rule 12); app-rendering Kustomizations outside `flux-system` require a `vars.yaml` vars provider for their namespace — enforced by `task k8s:conformance` and the App Conformance CI workflow.
 
 ## Detailed Topics
 
