@@ -145,12 +145,13 @@ file differently from the server default.
 The public interface is unchanged: Model and InferenceService `kokoro-82m`,
 router backend `kokoro`, and `/v1/audio/speech`. Clients call
 `POST http://llmkube-router-proxy.llmkube.svc.cluster.local/v1/audio/speech`
-with `"model": "kokoro"`; `MODEL_ALIASES` also accepts `tts-1`, `tts-1-hd`,
-and `gpt-4o-mini-tts`. Voices are the server defaults (`alloy`, `echo`,
-`fable`, `onyx`, `nova`, `shimmer`); `VOICE_MAP_JSON` is the escape hatch
-for Kokoro voice names. The server exposes `mp3` (default), `wav`, `pcm`,
-and `flac`; it does not support `opus`, `aac`, streaming, or custom voice
-objects.
+with `"model": "kokoro"`; the router rewrites the model field to
+`kokoro-82m`, and `MODEL_ALIASES` accepts `kokoro`, `kokoro-82m`, `tts-1`,
+`tts-1-hd`, and `gpt-4o-mini-tts`. Voices are the server defaults
+(`alloy`, `echo`, `fable`, `onyx`, `nova`, `shimmer`); `VOICE_MAP_JSON` is
+the escape hatch for Kokoro voice names. The server exposes `mp3`
+(default), `wav`, `pcm`, and `flac`; it does not support `opus`, `aac`,
+streaming, or custom voice objects.
 
 The server listens on its default port 8080 (`/healthz`, `/v1/models`,
 `/v1/audio/speech`). The pod keeps the `ai.internal/kokoro` label, so the

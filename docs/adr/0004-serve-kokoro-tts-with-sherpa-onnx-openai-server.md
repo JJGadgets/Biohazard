@@ -14,7 +14,7 @@ Repo owner (JJGadgets / jj) directed the replacement via the task objective: "de
 
 ## Context
 
-The biohazard cluster serves Kokoro 82M text-to-speech from `kube/deploy/apps/llmkube/models/kokoro.yaml`: a llmkube `Model` + `InferenceService` named `kokoro-82m` running `ghcr.io/remsky/kokoro-fastapi-gpu:v0.10.0-cu126` (digest-pinned), a PyTorch/CUDA image with the Kokoro v1.0 weights baked in (`prefetch: false`, `DOWNLOAD_MODEL=false`), one shared Tesla T4 GPU on node sinon, container port 8880, endpoint `POST /v1/audio/speech`. ModelRouter `llmkube-router` (`kube/deploy/apps/llmkube/models/common.yaml`) exposes it as backend `kokoro` under `defaultRouteStrategy: BackendNameMatch`; clients send `model: "kokoro"` to the router, which forwards request bodies verbatim to the backend.
+The biohazard cluster serves Kokoro 82M text-to-speech from `kube/deploy/apps/llmkube/models/kokoro.yaml`: a llmkube `Model` + `InferenceService` named `kokoro-82m` running `ghcr.io/remsky/kokoro-fastapi-gpu:v0.10.0-cu126` (digest-pinned), a PyTorch/CUDA image with the Kokoro v1.0 weights baked in (`prefetch: false`, `DOWNLOAD_MODEL=false`), one shared Tesla T4 GPU on node sinon, container port 8880, endpoint `POST /v1/audio/speech`. ModelRouter `llmkube-router` (`kube/deploy/apps/llmkube/models/common.yaml`) exposes it as backend `kokoro` under `defaultRouteStrategy: BackendNameMatch`; clients send `model: "kokoro"` to the router, which matches backend `kokoro` and rewrites the request body's model field to the backend's outbound model (the InferenceService name `kokoro-82m` for generic runtimes) before forwarding.
 
 The owner directed replacing this implementation with [wintbiit/sherpa-onnx-openai-server](https://github.com/wintbiit/sherpa-onnx-openai-server). Upstream facts (verified against the repository on 2026-12-14): the server is written in Rust on sherpa-onnx v1.13.2 Kokoro OfflineTts; it exposes `GET /healthz`, `GET /v1/models`, and `POST /v1/audio/speech` (OpenAI speech schema); it has no releases or tags, and its CI publishes `ghcr.io` images on every push to `main`; the `:latest` tag is stale (never updated by the current CI).
 
@@ -62,7 +62,7 @@ We will replace the kokoro-fastapi-gpu deployment with [wintbiit/sherpa-onnx-ope
 
 - `MODEL_DIR=$(LLMKUBE_MODEL_DIR)`
 - `KOKORO_MODEL_FILE=model.int8.onnx` — the package names the int8 file differently from the server default `model.onnx`.
-- `MODEL_ALIASES=kokoro,tts-1,tts-1-hd,gpt-4o-mini-tts` — the router forwards request bodies verbatim and the server rejects unknown model names, so `kokoro` must be an alias.
+- `MODEL_ALIASES=kokoro,kokoro-82m,tts-1,tts-1-hd,gpt-4o-mini-tts` — the router rewrites the request's model field to `kokoro-82m` for this generic-runtime backend, and the server rejects unknown model names, so the alias list must include `kokoro-82m` (and `kokoro` for direct-name compatibility).
 - `SHERPA_ONNX_PROVIDER=cpu`, `SHERPA_ONNX_NUM_THREADS=4`, `MAX_CONCURRENT_SYNTHESIS=1`.
 - `HOME`, `XDG_CACHE_HOME`, `TMPDIR=/tmp` — read-only rootfs; espeak-ng temps.
 
@@ -84,7 +84,7 @@ No `OPENAI_API_KEY`: LLMKube's router does not forward backend API keys, so auth
 - Moving tag + digest is the repo's established pinning convention (llama.cpp precedent) and the only scheme Renovate can advance: upstream has no releases or tags, so a commit-pinned `cpu-<sha>` tag would be immutable forever, and `:latest` is stale because the current CI never updates it. Both were rejected.
 - The HF mirror is required, not optional: the prefetch netpol allows only HF domains, and a netpol change to reach GitHub release assets was rejected as unjustified scope. The mirror is authoritative (published by the sherpa-onnx maintainer) and pinning by full revision SHA matches the radiance precedent.
 - Revision-SHA pinning rather than `fileSha256` is forced by the file list: the CRD rejects `fileSha256` entries for globs at admission, and the espeak-ng data tree needs globs.
-- `MODEL_ALIASES` is required because the router forwards request bodies verbatim and the server rejects unknown model names; without `kokoro` in the alias list, every existing client request fails with 400.
+- `MODEL_ALIASES` is required because the router rewrites the request's model field to the backend's outbound model (`kokoro-82m` for this generic-runtime backend) and the server rejects unknown model names; without `kokoro-82m` and `kokoro` in the alias list, every existing client request fails with 400.
 - `KOKORO_MODEL_FILE` is required because the int8 package names its weight file `model.int8.onnx` while the server defaults to `model.onnx`.
 - Preserving the public interface (names, backend, path, label) means zero client changes and exactly two netpol port edits.
 - The decision is reversible: `git revert` restores the previous manifests, and the old model never staged anything into the PVC, so there is no cache state to unwind.
