@@ -259,7 +259,6 @@ The PGO→CNPG migration left inert artifacts. Do not copy these patterns, and u
 - `template/podmonitor.yaml` (Crunchy pod labels), `app/prometheusrule-alerts.yaml` (PGO metrics), the legacy Crunchy half of `template/netpol.yaml` + `app/netpol.yaml` (`crunchy-pgo` namespace policies), and the `crunchy-pgo` namespace itself.
 - Substitutions no longer read by the CNPG template: `PG_CONFIG_VERSION`, `PGBOUNCER_REPLICAS` (there is no pgBouncer in the CNPG setup).
 - `template/s3.yaml`'s ExternalSecret (`pg-<cluster>-s3-crunchy`, `s3-rgw.conf`) is the Crunchy consumer; CNPG reads the ObjectBucketClaim Secret keys directly. `template/nfs.yaml` (NFS WAL PV) is unused — WAL lives on `local-xfs`.
-- `kube/templates/test/app/hr.yaml`'s DB example (`pg-default-pguser-<app>` + `pgbouncer-uri` key) is PGO-era; the current shared-cluster Secret is `pg-<cluster>-pguser-<user>-cnpg` with `username`/`password` keys.
 
 ## Security checklist
 
