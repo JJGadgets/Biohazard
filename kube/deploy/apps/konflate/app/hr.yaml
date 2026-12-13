@@ -28,9 +28,6 @@ spec:
       ingress.home.arpa/envoy-internal: allow # UI ingress via envoy-internal gateway
       egress.home.arpa/internet: allow # GitHub API + git/OCI/Helm source fetches
       prom.home.arpa/kps: allow # VictoriaMetrics scraping
-    deploymentAnnotations:
-      reloader.stakater.com/auto: "false"
-      secret.reloader.stakater.com/reload: "konflate-secrets" # roll the pod when the Secret rotates
     persistence:
       enabled: true
       storageClass: block-2 # non-critical RWO cache (storage.md guide); disposable render state
