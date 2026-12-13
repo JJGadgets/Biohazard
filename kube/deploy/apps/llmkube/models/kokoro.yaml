@@ -5,19 +5,29 @@ metadata:
   name: kokoro-82m
   namespace: llmkube
 spec:
-  # The image contains the v1.0 weights; the operator must not prefetch them.
-  source: hf://hexgrad/Kokoro-82M@41e5892b9d8b43e56fc560f892312a328a410973
-  files: [kokoro-v1_0.pth]
-  fileSha256:
-    kokoro-v1_0.pth: 496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4
-  format: pytorch
-  prefetch: false
+  source: hf://csukuangfj/kokoro-int8-multi-lang-v1_1@1355334be009ccce397060ee639a874137a128fa # Official int8 mirror of the k2-fsa sherpa-onnx Kokoro release.
+  files:
+    - model.int8.onnx # The int8 weights; the server default file is model.onnx.
+    - voices.bin # Kokoro speaker style embeddings.
+    - tokens.txt # The model token table.
+    - lexicon-us-en.txt # English lexicon; the server infers this file.
+    - lexicon-zh.txt # Chinese lexicon; the server infers this file.
+    - espeak-ng-data/* # espeak-ng phoneme tables and language dictionaries.
+    - espeak-ng-data/lang/* # espeak-ng single-level language files.
+    - espeak-ng-data/lang/*/* # espeak-ng nested language voice files.
+  format: custom # ONNX is not gguf, mlx, safetensors, or pytorch.
+  quantization: int8 # This model package is int8 quantized.
   hardware:
-    accelerator: cuda
-    gpu:
-      enabled: true
-      vendor: nvidia
-      count: 1
+    accelerator: cpu # Serve on CPU; this is the CRD default value.
+  prefetch: true # Stage the model before the serving pod starts.
+  prefetchNodeSelector:
+    kubernetes.io/hostname: sinon # The model cache PVC is local to sinon.
+  prefetchTolerations:
+    - key: llm.internal
+      operator: Exists
+      effect: NoSchedule # sinon carries this taint.
+  modelCache:
+    claimName: llmkube-models # The shared model cache PVC.
 ---
 apiVersion: inference.llmkube.dev/v1alpha1
 kind: InferenceService
@@ -26,71 +36,59 @@ metadata:
   namespace: llmkube
 spec:
   podLabels:
-    ai.internal/kokoro: "true"
+    ai.internal/kokoro: "true" # Selects the dedicated Kokoro network policy.
   modelRef: kokoro-82m
-  runtime: generic
-  stageModel: false
-  image: ghcr.io/remsky/kokoro-fastapi-gpu:v0.10.0-cu126@sha256:f027cfc59d7ae3cb283365248b3177c68d36bc5701c1385783a285262316687b
+  runtime: generic # The image entrypoint serves with no runtime CLI.
+  stageModel: true # Inject LLMKUBE_MODEL_PATH and LLMKUBE_MODEL_DIR.
+  image: ghcr.io/wintbiit/sherpa-onnx-openai-server:cpu@sha256:b8b41895cca25f3c2fbcc5250f5b1768162e65874b19748138de193525366df2 # Pinned sherpa-onnx v1.13.2 CPU build; Renovate bumps the digest.
   replicas: 1
   nodeSelector:
-    kubernetes.io/hostname: sinon
+    kubernetes.io/hostname: sinon # The model cache PVC is local to sinon.
   tolerations:
     - key: llm.internal
       operator: Exists
-      effect: NoSchedule
-  containerPort: 8880
+      effect: NoSchedule # sinon carries this taint.
+  containerPort: 8080 # The server default bind port.
   endpoint:
-    port: 8880
-    path: /v1/audio/speech
-    type: ClusterIP
+    port: 8080 # The generated Service port and target port.
+    path: /v1/audio/speech # The OpenAI speech path clients call.
+    type: ClusterIP # Cluster-internal only.
+  modelCache:
+    claimName: llmkube-models # The shared model cache PVC.
+    prefetch: true # Hold the rollout until the model is staged.
   resources:
-    gpu: 1
-    cpu: "10m"
-    memory: 200Mi
-    memoryLimit: 2Gi
+    cpu: "1" # Reserve one core for synthesis bursts.
+    memory: 512Mi # Reserve the int8 model and runtime footprint.
+    memoryLimit: 1Gi # Cap the pod; raise it if runtime RSS grows.
   env:
-    - name: DOWNLOAD_MODEL
-      value: "false"
-    - name: DEVICE_TYPE
-      value: cuda
-    - name: TEMP_FILE_DIR
-      value: /tmp/kokoro
-    - name: API_LOG_LEVEL
-      value: WARNING
-    - name: ENABLE_WEB_PLAYER
-      value: "false"
-    - name: NVIDIA_DRIVER_CAPABILITIES
-      value: compute,utility
-    - name: HF_HUB_OFFLINE
-      value: "1"
+    - name: MODEL_DIR
+      value: "$(LLMKUBE_MODEL_DIR)" # The operator injects the staged directory.
+    - name: KOKORO_MODEL_FILE
+      value: model.int8.onnx # The package names the int8 file model.int8.onnx.
+    - name: MODEL_ALIASES
+      value: kokoro,tts-1,tts-1-hd,gpt-4o-mini-tts # Accept the router name and OpenAI aliases.
+    - name: SHERPA_ONNX_PROVIDER
+      value: cpu # The :cpu image builds provider cpu; state it explicitly.
+    - name: SHERPA_ONNX_NUM_THREADS
+      value: "4" # ONNX Runtime inference threads.
+    - name: MAX_CONCURRENT_SYNTHESIS
+      value: "1" # Serialize synthesis requests.
     - name: HOME
-      value: /tmp
+      value: /tmp # The root filesystem is read-only.
     - name: XDG_CACHE_HOME
-      value: /tmp
-    - name: CUDA_CACHE_PATH
-      value: /tmp/.nv
-    - name: MALLOC_ARENA_MAX
-      value: "2"
-    - name: MALLOC_TRIM_THRESHOLD_
-      value: "131072"
-    - name: OMP_NUM_THREADS
-      value: "1"
-    - name: MKL_NUM_THREADS
-      value: "1"
-    - name: OPENBLAS_NUM_THREADS
-      value: "1"
-    - name: TOKENIZERS_PARALLELISM
-      value: "false"
+      value: /tmp # The root filesystem is read-only.
+    - name: TMPDIR
+      value: /tmp # espeak-ng writes temporaries here.
   probeOverrides:
     startup:
-      httpGet: {path: /health, port: 8880}
+      httpGet: {path: /healthz, port: 8080} # The listener binds after model load.
       periodSeconds: 10
-      failureThreshold: 90
+      failureThreshold: 90 # Allow 900s for the first model load.
     readiness:
-      httpGet: {path: /health, port: 8880}
+      httpGet: {path: /healthz, port: 8080}
       periodSeconds: 10
     liveness:
-      httpGet: {path: /health, port: 8880}
+      httpGet: {path: /healthz, port: 8080}
       periodSeconds: 30
   podSecurityContext:
     runAsNonRoot: true
@@ -109,7 +107,7 @@ spec:
     seccompProfile: {type: RuntimeDefault}
   extraVolumes:
     - name: tmp
-      emptyDir: {}
+      emptyDir: {} # Writable scratch for espeak-ng temporaries.
   extraVolumeMounts:
     - name: tmp
       mountPath: /tmp
