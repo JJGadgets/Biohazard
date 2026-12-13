@@ -38,6 +38,10 @@ All agents must follow these rules:
 
 14. Verify the complete change against its intended upstream base, including rendered resources, controller ownership, runtime compatibility, security boundaries, and operational lifecycle where applicable. Do not equate successful rendering with successful deployment. See [`.agents/ci.md`](.agents/ci.md).
 
+15. Cluster-wide components define the defaults; do not add per-app opt-outs or overrides that duplicate or contradict them without a demonstrated need. Read the deployed component's actual configuration in this repo before deviating from it — e.g., Reloader runs with `autoReloadAll: true` (`kube/deploy/core/reloader/app/hr.yaml`), so app workloads need no `reloader.stakater.com/*` annotations for secret rotation (see `.agents/app-deployment.md`, "Secret rotation and Reloader"). Never copy an annotation or label pattern from an existing app without first understanding why it exists there (inspect that app's full secret layout and workload type); "harmless" is not a justification for deviating from the cluster default. When explaining or defending a configuration choice, cite only facts you verified against the repo, chart, or upstream source — never speculate about runtime behavior (e.g., secret-rotation churn) or cite precedent you have not checked.
+
+16. Verify git state end-to-end before declaring any task, PR, or goal complete: the branch must have upstream tracking (push with `-u` or set it explicitly), and local HEAD must equal the remote branch and the PR head. A PR created from a branch without upstream tracking is an incomplete state — restore tracking and verify sync before closing out.
+
 ## Tooling
 
 - `mise` installs all tools from `.mise.toml` (kubectl, flux, talosctl, helm, kustomize, yq, jq, op, etc.). Run `mise install` first.
@@ -100,6 +104,9 @@ See [`.agents/security.md`](.agents/security.md) for full principles explanation
 - Prefer defense-in-depth: user namespaces or gvisor/kata runtime isolation as appropriate + CiliumNetworkPolicy + Authentik auth + TLS hardening + security headers.
 - App images are pinned with digests (`image.tag: version@sha256:...`); Renovate updates them.
 - New apps follow `kube/templates/test/` (rule 12); app-rendering Kustomizations outside `flux-system` require a `vars.yaml` vars provider for their namespace — enforced by `task k8s:conformance` and the App Conformance CI workflow.
+- Secret rotation: the cluster Reloader runs with `autoReloadAll: true` and app namespaces are not ignored, so a Secret change rolls the workloads that consume it — apps rely on this default and add no Reloader annotations. Opt out (`auto: "false"` + explicit reload list) only with a demonstrated need, e.g., unrelated Secrets in the namespace or filesystem-mounted Secrets that kubelet live-reloads (code-server's opt-out exists for exactly this reason). See `.agents/app-deployment.md`.
+- Push feature branches with `-u` so the branch tracks its remote; before declaring completion, confirm the tracking ref is in sync and the PR head matches local HEAD (rules 2 and 16). See `.agents/ci.md`.
+- When asking the user to decide, present non-exclusive options as non-exclusive, and recommendations must not narrow the requested scope. If a decision-critical question goes unanswered, proceed only with reversible, documented defaults and flag them prominently; keep irreversible or breaking steps as explicit user actions instead of silent defaults.
 
 ## Detailed Topics
 
