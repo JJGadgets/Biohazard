@@ -1,0 +1,20 @@
+---
+name: "App Conformance"
+
+on:
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    name: App structure conformance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Check app structure conformance # canonical structure rule: kube/templates/test overrules differing app layouts
+        run: python3 .github/scripts/check-app-conformance.py

@@ -11,6 +11,7 @@ task                                            # list all tasks
 task talos:run C=biohazard                      # regenerate Talos config (requires `op` signed in)
 task bootstrap:bootstrap C=biohazard            # full cluster bootstrap (Flux + 1Password + config)
 task k8s:newapp APP=<name> IMAGENAME=<img> IMAGETAG=<tag>  # scaffold new app from template
+task k8s:conformance                       # verify app structure conformance (kube/templates/test canonical rule)
 task k8s:scale-to-0 APP=<app>                   # scale down (suspends Flux, saves replica count)
 task k8s:scale-back-up APP=<app>                # restore (resumes Flux, restores replicas)
 task rook:toolbox                               # Rook-Ceph toolbox shell

@@ -2,6 +2,18 @@
 
 Use the bjw-s/labs `app-template` Helm chart (app-local OCIRepository) for general-purpose applications, deployed via Flux HelmRelease. Use a native operator or upstream chart when it is required or better fits the application's lifecycle. The standard layout per app: `app/` (HelmRelease + values), `ks.yaml` (Flux Kustomizations: one for app, one for PVC, optionally one for DB), `kustomization.yaml`, `ns.yaml`, `vars.yaml` (ExternalSecret from 1Password).
 
+## Canonical structure
+
+`kube/templates/test/` is the canonical structure for new apps. Scaffold with `task k8s:newapp APP=<name> IMAGENAME=<img> IMAGETAG=<tag>` (it copies the template and substitutes names). Existing apps are reference and inspiration only; where an existing app's structure differs from the template, the template overrules it — any deviation requires explicit justification in the PR (AGENTS.md rule 12).
+
+The KS-namespace convention is part of the canonical structure. Flux resolves `postBuild.substituteFrom` references in the namespace of the *referring* Kustomization (`fluxcd/pkg/kustomize` `LoadVariables` uses the KS object's own namespace; `SubstituteReference` carries no namespace field), so:
+
+- A Kustomization rendering app manifests (`spec.path` under `kube/deploy/apps/`) outside `flux-system` needs a `vars.yaml` provider that creates the `biohazard-vars` Secret in that namespace. Valid provider locations: the app dir (wired as an active resource of the app's `kustomization.yaml`), a shared parent dir (e.g. `kube/deploy/apps/ai/`), or a `_deps` tree (e.g. `kube/deploy/apps/media/_deps/app/`).
+- A Kustomization in `flux-system` uses the cluster-wide `biohazard-vars`/`biohazard-secrets` (synced by `kube/clusters/biohazard/config/externalsecret-*.yaml`) directly and needs no app-local `vars.yaml`.
+- A Kustomization labelled `substitution.flux.home.arpa/disabled: "true"` opts out of the global substitution patch and is exempt.
+
+Enforcement: `task k8s:conformance` runs the checker locally; the App Conformance CI workflow (`.github/workflows/app-conformance.yaml`, script `.github/scripts/check-app-conformance.py`) fails PRs that violate it. A missing `vars.yaml` is invisible to offline render gates (flate auto-skips `substituteFrom` Secret lookups), so this structural check is the only gate that catches it.
+
 ## Common patterns (from app-template)
 
 - `controllers.<name>`: deployment or statefulset, with `replicas`, `strategy`, `pod.labels` (for netpol opt-in), `pod.annotations` (for Multus/IPAM), `pod.runtimeClassName`.
