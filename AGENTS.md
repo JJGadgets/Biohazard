@@ -10,7 +10,11 @@ Before making any changes or running anything, always refer to the additional do
 
 All agents must follow these rules:
 
-1. Before writing any code, or when you are stuck, or when you are unable to troubleshoot, you are highly recommended to use web search and web fetch, check Kubesearch.dev, and check source code repositories like GitHub for relevant code or information, to research and understand anything and everything you are unsure of or have doubts about.
+1. Before writing any code, or when you are stuck, or when you are unable to troubleshoot, you are highly recommended to use web search and web fetch, kubesearch, and check source code repositories like GitHub for relevant code or information, to research and understand anything and everything you are unsure of or have doubts about.
+   - Kubesearch indexes HelmRelease/HelmApplication manifests and parsed Helm values crawled from public GitOps repositories, and is exposed through the toolhive MCP as tools prefixed `kubesearch_`. Call them directly through the MCP tool-calling interface; use the MCP's `find_tool` only to discover an unfamiliar tool or to get the full parameter schema for an advanced call.
+   - Most operations: `kubesearch_search_releases` (query: substring of release name, chart name, or chart source URL) finds chart groups and release ids, then `kubesearch_get_release` (id) digests community configuration (`view: summary` returns common settings and example configs; `view: values` with `repo` and `value_paths` drills into a specific deployment's configuration; `view: deployments` lists the repos deploying the chart). `kubesearch_grep_values` greps Helm values keys/values across repos for a literal substring, and `kubesearch_search_images` reports container image repositories with observed, digest-pinned tags.
+   - To read an indexed repo's stored manifests: `kubesearch_repo_clone` (indexed owner/repo) returns a handle and a curated file tree; `kubesearch_repo_list_files` and `kubesearch_repo_read_file` browse it; `kubesearch_repo_cleanup` releases the handle (unused handles expire after 30 minutes).
+   - Full parameter semantics, workflow, and limits: [`.agents/kubesearch.md`](.agents/kubesearch.md).
 
 2. Always version control all changes with Git with semantic commits.
 
@@ -115,6 +119,7 @@ Detailed documentation is split across topic files under `.agents/`:
 | [`.agents/monitoring.md`](.agents/monitoring.md) | Monitoring stack (KPS shell, VictoriaMetrics engine + converter, Alertmanager, Grafana, VictoriaLogs) |
 | [`.agents/app-deployment.md`](.agents/app-deployment.md) | App deployment patterns, PVC/DB patterns, app examples |
 | [`.agents/cnpg.md`](.agents/cnpg.md) | CNPG (CloudNativePG) Postgres for apps: shared vs dedicated cluster patterns |
+| [`.agents/kubesearch.md`](.agents/kubesearch.md) | Kubesearch via ToolHive MCP: community Helm values, images, and repo manifest research |
 | [`.agents/skills/new-app/SKILL.md`](.agents/skills/new-app/SKILL.md) | Step-by-step guide for adding a new app |
 | [`.agents/ci.md`](.agents/ci.md) | CI/CD (GitHub Actions) |
 | [`.agents/taskfiles.md`](.agents/taskfiles.md) | Taskfiles (go-task), common tasks, namespace aliases |
