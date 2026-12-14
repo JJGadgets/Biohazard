@@ -77,8 +77,11 @@ metadata:
   name: mindwtr
   namespace: mcp
 spec:
-  type: bearerToken
-  bearerToken:
-    tokenSecretRef:
+  # headerInjection does nothing on the MCPServer proxy. The VirtualMCPServer applies it when it calls this backend.
+  type: headerInjection
+  headerInjection:
+    headerName: Authorization
+    # The secret value is the full "Bearer <token>" header value.
+    valueSecretRef:
       name: toolhive-secrets
-      key: MINDWTR_MCP_HTTP_TOKEN
+      key: MINDWTR_MCP_HTTP_TOKEN_BEARER
