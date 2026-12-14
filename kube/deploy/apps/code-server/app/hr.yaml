@@ -17,7 +17,7 @@ spec:
         type: deployment
         replicas: 1
         annotations: &anno
-          reloader.stakater.com/auto: "false"
+          reloader.stakater.com/auto: "false" # special case override: kubelet live-reloads the file-mounted age/SSH keys, so auto reload restarts are unnecessary
           secret.reloader.stakater.com/reload: "code-server-secrets"
         pod:
           labels:
