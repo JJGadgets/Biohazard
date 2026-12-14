@@ -2,6 +2,18 @@
 
 Use the bjw-s/labs `app-template` Helm chart (app-local OCIRepository) for general-purpose applications, deployed via Flux HelmRelease. Use a native operator or upstream chart when it is required or better fits the application's lifecycle. The standard layout per app: `app/` (HelmRelease + values), `ks.yaml` (Flux Kustomizations: one for app, one for PVC, optionally one for DB), `kustomization.yaml`, `ns.yaml`, `vars.yaml` (ExternalSecret from 1Password).
 
+## Canonical structure
+
+`kube/templates/test/` is the canonical structure for new apps. Scaffold with `task k8s:newapp APP=<name> IMAGENAME=<img> IMAGETAG=<tag>` (it copies the template and substitutes names). Existing apps are reference and inspiration only; where an existing app's structure differs from the template, the template overrules it — any deviation requires explicit justification in the PR (AGENTS.md rule 12).
+
+The KS-namespace convention is part of the canonical structure. Flux resolves `postBuild.substituteFrom` references in the namespace of the *referring* Kustomization (`fluxcd/pkg/kustomize` `LoadVariables` uses the KS object's own namespace; `SubstituteReference` carries no namespace field), so:
+
+- A Kustomization rendering app manifests (`spec.path` under `kube/deploy/apps/`) outside `flux-system` needs a `vars.yaml` provider that creates the `biohazard-vars` Secret in that namespace. Valid provider locations: the app dir (wired as an active resource of the app's `kustomization.yaml`), a shared parent dir (e.g. `kube/deploy/apps/ai/`), or a `_deps` tree (e.g. `kube/deploy/apps/media/_deps/app/`).
+- A Kustomization in `flux-system` uses the cluster-wide `biohazard-vars`/`biohazard-secrets` (synced by `kube/clusters/biohazard/config/externalsecret-*.yaml`) directly and needs no app-local `vars.yaml`.
+- A Kustomization labelled `substitution.flux.home.arpa/disabled: "true"` opts out of the global substitution patch and is exempt.
+
+Enforcement: `task k8s:conformance` runs the checker locally; the App Conformance CI workflow (`.github/workflows/app-conformance.yaml`, script `.github/scripts/check-app-conformance.py`) fails PRs that violate it. A missing `vars.yaml` is invisible to offline render gates (flate auto-skips `substituteFrom` Secret lookups), so this structural check is the only gate that catches it.
+
 ## Common patterns (from app-template)
 
 - `controllers.<name>`: deployment or statefulset, with `replicas`, `strategy`, `pod.labels` (for netpol opt-in), `pod.annotations` (for Multus/IPAM), `pod.runtimeClassName`.
@@ -27,6 +39,14 @@ Use the bjw-s/labs `app-template` Helm chart (app-local OCIRepository) for gener
 - On dedicated compute nodes, follow existing workload-specific request/limit conventions rather than reserving the entire node for each Pod. Do not introduce CPU limits or memory caps that interfere with intended execution without justification. Verify resource values against observed usage or explicit requirements; do not generalize numerical settings across workloads.
 - Use the existing isolation pattern appropriate to exposure, storage and device requirements. Validate UID/GID, filesystem ownership, writable paths, security context, service account permissions, runtime support and Pod Security Admission for all containers. See [security.md](security.md).
 - For upgrades, examine all dependent images, init containers, Jobs, CLI changes, config keys, data/cache formats, migrations, backup triggers and API clients. Preserve persistent data and user settings; plan migration and recovery before changing them.
+
+## Secret rotation and Reloader
+
+The cluster runs Stakater Reloader with `autoReloadAll: true` (`kube/deploy/core/reloader/app/hr.yaml`); its `ignoreNamespaces` list covers system namespaces only, not app namespaces. Under this default, Reloader rolls a Deployment, StatefulSet or DaemonSet whenever any Secret in its namespace changes.
+
+- **Default: no Reloader annotations.** Apps consume rotating Secrets via `envFrom`/`secretKeyRef`, and the rotation path works end to end without per-app wiring: 1Password change → ExternalSecret refresh → Secret update → Reloader rolls the pod → new env values take effect. Do not add `reloader.stakater.com/auto` or `secret.reloader.stakater.com/reload` annotations to app workloads by default (AGENTS.md rules 13 and 15).
+- **Opting out requires a demonstrated need.** Set `reloader.stakater.com/auto: "false"` (plus an explicit `secret.reloader.stakater.com/reload` list) only when the namespace holds Secrets whose changes should NOT roll the workload. Example — code-server (`kube/deploy/apps/code-server/app/hr.yaml`): its `code-server-secrets` holds age/SSH keys that are filesystem-mounted (kubelet live-reloads mounted files, no restart needed), and unrelated Secret churn was causing wasteful reloads, so it opts out of auto and names only its precise reload trigger. That is the entire reason its annotation pair exists — not a generic pattern for "apps with their own ExternalSecret".
+- **Do not copy annotation pairs without understanding them.** Before mirroring another app's Reloader setup, enumerate every Secret in that app's namespace (`es.yaml`, `vars.yaml`, mounted Secrets) and check the workload type (Job/CronJob workloads do not benefit from reload rolls). If the namespace holds only the Secret the app itself consumes via env, the cluster default is already exactly right.
 
 ## PVC pattern
 

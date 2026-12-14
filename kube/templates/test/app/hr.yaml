@@ -34,11 +34,16 @@ spec:
               TZ: "${CONFIG_TZ}"
               # AGENTS: CRUD where appropriate, these envs are all example values
               EXAMPLE_ENV: test
-              _APPNAME_DATABASE_SOURCE:
+              _APPNAME_DATABASE_USERNAME: # CNPG shared-cluster creds example (see .agents/cnpg.md), CRUD as appropriate
                 valueFrom:
                   secretKeyRef:
-                    name: pg-default-pguser-${APPNAME}
-                    key: pgbouncer-uri
+                    name: pg-default-pguser-${APPNAME}-cnpg
+                    key: "username"
+              _APPNAME_DATABASE_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: pg-default-pguser-${APPNAME}-cnpg
+                    key: "password"
               GTS_STORAGE_S3_ACCESS_KEY:
                 valueFrom:
                   secretKeyRef:

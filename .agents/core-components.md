@@ -34,7 +34,7 @@
 | `hardware/node-feature-discovery` | Labels nodes with hardware capabilities (GPU model, baremetal, etc.) |
 | `hardware/intel-device-plugins` | Intel GPU / QAT device plugins |
 | `hardware/nvidia` | NVIDIA GPU support (for LLM workloads) |
-| `reloader` | Restarts workloads on Secret/ConfigMap changes |
+| `reloader` | Restarts workloads on Secret/ConfigMap changes; runs with `autoReloadAll: true` (app namespaces not ignored), so apps get secret-rotation restarts by default — no per-app annotations (see [app-deployment.md](app-deployment.md), "Secret rotation and Reloader") |
 | `spegel` | P2P container registry cache |
 | `flux-system` | Flux healthchecks and alerting templates |
 

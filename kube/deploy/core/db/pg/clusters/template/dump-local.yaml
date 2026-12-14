@@ -9,6 +9,7 @@ metadata:
     app.kubernetes.io/instance: &pg "pg-${PG_APP_NAME}"
     postgresql: *pg # CNPG
     postgres-operator.crunchydata.com/cluster: *pg
+    db.home.arpa/pg: "pg-${PG_APP_NAME}" # opts the dump pod into the CNPG netpol (template/netpol.yaml)
     kustomize.toolkit.fluxcd.io/force: "Enabled"
 spec:
   schedule: "0 6 * * *"
@@ -33,7 +34,7 @@ spec:
                 claimName: "pg-${PG_APP_NAME}-${PG_DB_NAME}-dump-local"
           containers:
             - name: "postgres-backup"
-              image: "docker.io/prodrigestivill/postgres-backup-local:16@sha256:a0103fbce0c48ccc7693ddbb2a2bfa733048db845354f635efef9e4566de185d"
+              image: "docker.io/prodrigestivill/postgres-backup-local:18-alpine@sha256:74868950916ef6efe03fa1a3f116d3739b89c24b0f03d4da967b56c44276cf83" # pg_dump 18 client matches the PG 18 server; 16 cannot dump PG 18
               imagePullPolicy: "IfNotPresent"
               command: ["/backup.sh"]
               volumeMounts:
@@ -50,21 +51,13 @@ spec:
                 # DROP backed_up_databases IF EXISTS
                 - name: "POSTGRES_EXTRA_OPTS"
                   value: "--clean --if-exists"
-                # use pgBouncer service by default to handle connection loadbalancing and failover
-                # use primary service using Flux envsubst in case replicas are not ready, pgBouncer won't work with dumpall
                 - name: "POSTGRES_HOST"
-                  value: "pg-${PG_APP_NAME}-${PG_DUMP_FROM:=pgbouncer}.${PG_APP_NS}.svc.cluster.local"
-                  #value: "pg-${PG_APP_NAME}-replicas.${PG_APP_NS}.svc.cluster.local"
-                  #valueFrom:
-                  #  secretKeyRef:
-                  #    name: &pguser "pg-${PG_APP_NAME}-pguser-${PG_DB_USER}"
-                  #    key: "host"
-                # use pguser app credentials
-                - name: "POSTGRES_USER"
+                  value: "pg-${PG_APP_NAME}-${PG_DUMP_FROM:=rw}.${PG_APP_NS}.svc.cluster.local" # CNPG read-write service (primary) by default; override with PG_DUMP_FROM
+                - name: "POSTGRES_USER" # credential secret keys verified in CNPG 1.30 source
                   valueFrom:
                     secretKeyRef:
-                      name: &pguser "pg-${PG_APP_NAME}-pguser-${PG_DB_USER}"
-                      key: "user"
+                      name: &pguser "pg-${PG_APP_NAME}-${PG_USER_SECRET_SUFFIX:=app}" # pg-<cluster>-app for one cluster per app; shared clusters can override PG_USER_SECRET_SUFFIX
+                      key: "username"
                 - name: "POSTGRES_PASSWORD"
                   valueFrom:
                     secretKeyRef:
