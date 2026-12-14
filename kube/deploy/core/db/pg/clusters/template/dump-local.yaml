@@ -53,10 +53,10 @@ spec:
                   value: "--clean --if-exists"
                 - name: "POSTGRES_HOST"
                   value: "pg-${PG_APP_NAME}-${PG_DUMP_FROM:=rw}.${PG_APP_NS}.svc.cluster.local" # CNPG read-write service (primary) by default; override with PG_DUMP_FROM
-                - name: "POSTGRES_USER" # CNPG cluster application secret; keys verified in CNPG 1.30 source
+                - name: "POSTGRES_USER" # credential secret keys verified in CNPG 1.30 source
                   valueFrom:
                     secretKeyRef:
-                      name: &pguser "pg-${PG_APP_NAME}-app"
+                      name: &pguser "pg-${PG_APP_NAME}-${PG_USER_SECRET_SUFFIX:=app}" # pg-<cluster>-app for one cluster per app; shared clusters can override PG_USER_SECRET_SUFFIX
                       key: "username"
                 - name: "POSTGRES_PASSWORD"
                   valueFrom:
