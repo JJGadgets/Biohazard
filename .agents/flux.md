@@ -12,6 +12,8 @@ The repo is structured for multi-cluster. Each cluster gets its own `kube/cluste
 
 **external-secrets** (runtime): pulls from 1Password via a `ClusterSecretStore` named `1p`. `ExternalSecret` resources in `kube/clusters/biohazard/config/` and per-app `vars.yaml` define what gets synced.
 
+Secret rotation path: 1Password change → ExternalSecret refresh → Secret update → Reloader rolls the consuming workloads (cluster-wide `autoReloadAll: true`). Apps rely on this default and add no `reloader.stakater.com/*` annotations — see [app-deployment.md](app-deployment.md), "Secret rotation and Reloader".
+
 Never commit plaintext secrets or key material.
 
 ## Labels Drive Flux Behavior
