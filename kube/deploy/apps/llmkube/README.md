@@ -1,6 +1,6 @@
 # LLMKube
 
-Model manifests are grouped by responsibility: `models/common.yaml` holds shared storage, pool/router, and the HTTP port-80 alias; `models/qwen3.6-35b-a3b.yaml` is the llama.cpp backend, `models/qwen3.6-35b-a3b-vllm.yaml` is the GPTQ vLLM backend, `models/qwen3.6-35b-a3b-strata.yaml` is the Strata generic-runtime alternative reusing the same Qwen GGUF `Model`, and `models/embed.yaml` / `models/rerank.yaml` hold the embedding and reranking services.
+Model manifests are grouped by responsibility: `models/common.yaml` holds shared storage, pool/router, and the HTTP port-80 alias; `models/qwen3.6-35b-a3b.yaml` is the llama.cpp backend, `models/qwen3.6-35b-a3b-vllm.yaml` is the GPTQ vLLM backend, `models/qwen3.6-35b-a3b-strata.yaml` is the Strata generic-runtime alternative reusing the same Qwen GGUF `Model`, and `models/embed.yaml` / `models/rerank.yaml` hold the embedding and reranking services, and `models/kokoro.yaml` holds the Kokoro TTS service.
 
 LLMKube 0.10.13 is installed through its upstream OCI Helm chart and Flux
 HelmRelease. The Qwen weights/projector, embedding and reranker GGUFs, and
@@ -121,6 +121,48 @@ Strata runs as the non-root `APP_UID_LLMKUBE` UID/GID with `fsGroup` on writable
 `TUNE=quick` runs Strata's one-time hardware tuning and persists its results in `llmkube-strata-data`. `STRATA_SM75_PERF=1` enables its complete bitwise Turing/SM75 kernel series. `STRATA_PA_V2T=1` selects an alternative Turing prompt-attention path that Strata documents as not yet measured on a real SM75 card; `STRATA_SELECT_SIMT=1` and `STRATA_BF16_TC=1` with `STRATA_XN_F16=1` enable additional Turing prompt optimizations that can change floating-point rounding and may change replies. These experimental paths need benchmarking on the T4 before treating them as proven faster. The Q2_0-only fused prompt path is not applicable to `UD-Q4_K_XL`.
 
 Strata deliberately has no Kubernetes memory limit: its upstream Docker documentation warns that the model planner uses host RAM information and the engine can be OOM-killed by an artificially tight cgroup cap. The `20Gi` memory request is scheduling metadata, not a cap.
+
+## Kokoro TTS
+
+`kokoro-82m` is the OpenAI-compatible text-to-speech service, built on
+`wintbiit/sherpa-onnx-openai-server`, a Rust HTTP server around the
+`sherpa-onnx` Kokoro `OfflineTts` runtime. It runs on the shared Tesla T4
+on `sinon` with the fp32 Kokoro package. The weights live in VRAM
+(~380 MiB on a 16 GB card), so the pod reserves little host RAM: a
+200Mi request and a 2Gi cap.
+
+The Model prefetches `csukuangfj/kokoro-multi-lang-v1_1`, the official
+mirror of the k2-fsa `sherpa-onnx` tts-models release, at a pinned Hugging
+Face revision into `llmkube-models`. The staged set is the fp32 ONNX model
+(`model.onnx`), `voices.bin`, `tokens.txt`, the English and Chinese
+lexicons, and the `espeak-ng-data` phonemization tree. The Chinese jieba
+`dict/`, the `*-zh.fst` normalization rules, and `lexicon-gb-en.txt` are
+not staged: the server does not reference them. The serving container
+mounts the cache read-only and receives the staged directory through
+`LLMKUBE_MODEL_DIR`.
+
+The public interface is unchanged: Model and InferenceService `kokoro-82m`,
+router backend `kokoro`, and `/v1/audio/speech`. Clients call
+`POST http://llmkube-router-proxy.llmkube.svc.cluster.local/v1/audio/speech`
+with `"model": "kokoro"`; the router rewrites the model field to
+`kokoro-82m`, and `MODEL_ALIASES` accepts `kokoro`, `kokoro-82m`, `tts-1`,
+`tts-1-hd`, and `gpt-4o-mini-tts`. Voices are the server defaults
+(`alloy`, `echo`, `fable`, `onyx`, `nova`, `shimmer`); `VOICE_MAP_JSON` is
+the escape hatch for Kokoro voice names. The server exposes `mp3`
+(default), `wav`, `pcm`, and `flac`; it does not support `opus`, `aac`,
+streaming, or custom voice objects.
+
+The server listens on its default port 8080 (`/healthz`, `/v1/models`,
+`/v1/audio/speech`). The pod keeps the `ai.internal/kokoro` label, so the
+dedicated `llmkube-kokoro` policy allows ingress only from the router on
+8080 and denies all egress. The service sets no API key: LLMKube's router
+does not forward backend keys, so isolation comes from Cilium. The pod runs
+as `APP_UID_LLMKUBE` with a read-only root filesystem, dropped
+capabilities, RuntimeDefault seccomp, and a writable `/tmp` emptyDir for
+espeak-ng temporaries. The host-RAM knobs (`MALLOC_ARENA_MAX`,
+`MALLOC_TRIM_THRESHOLD_`, `OMP_NUM_THREADS=1`, `SHERPA_ONNX_NUM_THREADS=1`)
+keep the footprint small. The server log must show the CUDA provider; a
+`CPUExecutionProvider` line means the GPU path failed.
 
 ## Adding another swappable model
 
