@@ -60,3 +60,14 @@ spec:
             http:
               - path: "/mcp"
               - path: "/mcp/.*"
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: sit-ics-go
+            app.kubernetes.io/name: sit-ics-go
+      toPorts:
+        - ports:
+            - port: "42748"
+              protocol: TCP
+          rules:
+            http:
+              - path: "/.*"
