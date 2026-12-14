@@ -126,21 +126,20 @@ Strata deliberately has no Kubernetes memory limit: its upstream Docker document
 
 `kokoro-82m` is the OpenAI-compatible text-to-speech service, built on
 `wintbiit/sherpa-onnx-openai-server`, a Rust HTTP server around the
-`sherpa-onnx` Kokoro `OfflineTts` runtime. It runs on CPU and occupies no
-NVIDIA GPU slot: the int8 Kokoro package is expected to synthesize faster
-than real time on `sinon`, freeing the shared T4 for the embedding and
-reranking services.
+`sherpa-onnx` Kokoro `OfflineTts` runtime. It runs on the shared Tesla T4
+on `sinon` with the fp32 Kokoro package. The weights live in VRAM
+(~380 MiB on a 16 GB card), so the pod reserves little host RAM: a
+200Mi request and a 2Gi cap.
 
-The Model prefetches `csukuangfj/kokoro-int8-multi-lang-v1_1`, the official
+The Model prefetches `csukuangfj/kokoro-multi-lang-v1_1`, the official
 mirror of the k2-fsa `sherpa-onnx` tts-models release, at a pinned Hugging
-Face revision into `llmkube-models`. The staged set is the int8 ONNX model,
-`voices.bin`, `tokens.txt`, the English and Chinese lexicons, and the
-`espeak-ng-data` phonemization tree. The Chinese jieba `dict/`, the
-`*-zh.fst` normalization rules, and `lexicon-gb-en.txt` are not staged: the
-server does not reference them. The serving container mounts the cache
-read-only, receives the staged directory through `LLMKUBE_MODEL_DIR`, and
-sets `KOKORO_MODEL_FILE=model.int8.onnx` because the package names the int8
-file differently from the server default.
+Face revision into `llmkube-models`. The staged set is the fp32 ONNX model
+(`model.onnx`), `voices.bin`, `tokens.txt`, the English and Chinese
+lexicons, and the `espeak-ng-data` phonemization tree. The Chinese jieba
+`dict/`, the `*-zh.fst` normalization rules, and `lexicon-gb-en.txt` are
+not staged: the server does not reference them. The serving container
+mounts the cache read-only and receives the staged directory through
+`LLMKUBE_MODEL_DIR`.
 
 The public interface is unchanged: Model and InferenceService `kokoro-82m`,
 router backend `kokoro`, and `/v1/audio/speech`. Clients call
@@ -160,7 +159,10 @@ dedicated `llmkube-kokoro` policy allows ingress only from the router on
 does not forward backend keys, so isolation comes from Cilium. The pod runs
 as `APP_UID_LLMKUBE` with a read-only root filesystem, dropped
 capabilities, RuntimeDefault seccomp, and a writable `/tmp` emptyDir for
-espeak-ng temporaries.
+espeak-ng temporaries. The host-RAM knobs (`MALLOC_ARENA_MAX`,
+`MALLOC_TRIM_THRESHOLD_`, `OMP_NUM_THREADS=1`, `SHERPA_ONNX_NUM_THREADS=1`)
+keep the footprint small. The server log must show the CUDA provider; a
+`CPUExecutionProvider` line means the GPU path failed.
 
 ## Adding another swappable model
 

@@ -5,9 +5,9 @@ metadata:
   name: kokoro-82m
   namespace: llmkube
 spec:
-  source: hf://csukuangfj/kokoro-int8-multi-lang-v1_1@1355334be009ccce397060ee639a874137a128fa # Official int8 mirror of the k2-fsa sherpa-onnx Kokoro release.
+  source: hf://csukuangfj/kokoro-multi-lang-v1_1@423bfb9ccd6a66115a76602a9630ffea265ae176 # Official fp32 mirror of the k2-fsa sherpa-onnx Kokoro release.
   files:
-    - model.int8.onnx # The int8 weights; the server default file is model.onnx.
+    - model.onnx # The fp32 weights; this is the server default file.
     - voices.bin # Kokoro speaker style embeddings.
     - tokens.txt # The model token table.
     - lexicon-us-en.txt # English lexicon; the server infers this file.
@@ -16,9 +16,12 @@ spec:
     - espeak-ng-data/lang/* # espeak-ng single-level language files.
     - espeak-ng-data/lang/*/* # espeak-ng nested language voice files.
   format: custom # ONNX is not gguf, mlx, safetensors, or pytorch.
-  quantization: int8 # This model package is int8 quantized.
   hardware:
-    accelerator: cpu # Serve on CPU; this is the CRD default value.
+    accelerator: cuda # Serve on the Tesla T4 GPU.
+    gpu:
+      enabled: true
+      vendor: nvidia
+      count: 1
   prefetch: true # Stage the model before the serving pod starts.
   prefetchNodeSelector:
     kubernetes.io/hostname: sinon # The model cache PVC is local to sinon.
@@ -40,7 +43,7 @@ spec:
   modelRef: kokoro-82m
   runtime: generic # The image entrypoint serves with no runtime CLI.
   stageModel: true # Inject LLMKUBE_MODEL_PATH and LLMKUBE_MODEL_DIR.
-  image: ghcr.io/wintbiit/sherpa-onnx-openai-server:cpu@sha256:b8b41895cca25f3c2fbcc5250f5b1768162e65874b19748138de193525366df2 # Pinned sherpa-onnx v1.13.2 CPU build; Renovate bumps the digest.
+  image: ghcr.io/wintbiit/sherpa-onnx-openai-server:cuda@sha256:a2e191e1e74996740b2e35b00ac3ff9c4344dc950d6168057dc6c3291978d2e7 # Pinned sherpa-onnx v1.13.2 CUDA build; Renovate bumps the digest.
   replicas: 1
   nodeSelector:
     kubernetes.io/hostname: sinon # The model cache PVC is local to sinon.
@@ -57,22 +60,31 @@ spec:
     claimName: llmkube-models # The shared model cache PVC.
     prefetch: true # Hold the rollout until the model is staged.
   resources:
-    cpu: "1" # Reserve one core for synthesis bursts.
-    memory: 512Mi # Reserve the int8 model and runtime footprint.
-    memoryLimit: 1Gi # Cap the pod; raise it if runtime RSS grows.
+    gpu: 1 # One shared Tesla T4 slot.
+    cpu: "10m" # The engine runs on the GPU.
+    memory: 200Mi # Reserve little host RAM; weights live in VRAM.
+    memoryLimit: 2Gi # Cap the pod at the tuned T4 limit.
   env:
     - name: MODEL_DIR
       value: "$(LLMKUBE_MODEL_DIR)" # The operator injects the staged directory.
-    - name: KOKORO_MODEL_FILE
-      value: model.int8.onnx # The package names the int8 file model.int8.onnx.
     - name: MODEL_ALIASES
       value: kokoro,kokoro-82m,tts-1,tts-1-hd,gpt-4o-mini-tts # The router rewrites the model field to kokoro-82m; accept both names.
     - name: SHERPA_ONNX_PROVIDER
-      value: cpu # The :cpu image builds provider cpu; state it explicitly.
+      value: cuda # Run inference on the GPU.
     - name: SHERPA_ONNX_NUM_THREADS
-      value: "4" # ONNX Runtime inference threads.
+      value: "1" # GPU does the compute; one CPU thread.
     - name: MAX_CONCURRENT_SYNTHESIS
       value: "1" # Serialize synthesis requests.
+    - name: NVIDIA_DRIVER_CAPABILITIES
+      value: compute,utility # The NVIDIA plugin needs compute and utility.
+    - name: CUDA_CACHE_PATH
+      value: /tmp/.nv # The CUDA kernel cache lives under writable /tmp.
+    - name: MALLOC_ARENA_MAX
+      value: "2" # Cap glibc arenas to save host RAM.
+    - name: MALLOC_TRIM_THRESHOLD_
+      value: "131072" # Return free memory to the OS.
+    - name: OMP_NUM_THREADS
+      value: "1" # One OpenMP thread for CPU ops.
     - name: HOME
       value: /tmp # The root filesystem is read-only.
     - name: XDG_CACHE_HOME
