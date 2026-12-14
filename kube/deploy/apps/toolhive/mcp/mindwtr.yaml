@@ -8,7 +8,7 @@ metadata:
 spec:
   image: ghcr.io/dongdongbh/mindwtr-mcp:1.1.16@sha256:3d3ddc827cedc87dadc87234ffea69811ff923a304f2ff25c934c5fc4b212328
   transport: streamable-http
-  mcpPort: 8722
+  mcpPort: 8080
   groupRef:
     name: mcp
   externalAuthConfigRef:
@@ -16,6 +16,12 @@ spec:
   env:
     - name: MINDWTR_MCP_CLOUD_URL
       value: "http://mindwtr-cloud.mindwtr.svc.cluster.local"
+    - name: MINDWTR_MCP_HTTP
+      value: "true"
+    - name: MINDWTR_MCP_HTTP_HOST
+      value: "0.0.0.0"
+    - name: MINDWTR_MCP_HTTP_PORT
+      value: "8080"
   secrets:
     - name: toolhive-secrets
       key: MINDWTR_MCP_CLOUD_TOKEN
