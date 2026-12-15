@@ -439,6 +439,14 @@ spec:
         backends:
           - qwen3-reranker-0-6b
         poolActivation: Wait
+    - name: kokoro
+      match:
+        models:
+          - kokoro
+      route:
+        backends:
+          - kokoro
+        poolActivation: Wait
     - name: apple-foundation-model-3-core-advanced
       match:
         models:
