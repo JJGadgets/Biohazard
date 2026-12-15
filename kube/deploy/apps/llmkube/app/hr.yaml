@@ -14,6 +14,7 @@ spec:
   values:
     namespace: llmkube
     controllerManager:
+      watchNamespaces: [llmkube]
       replicaCount: 1
       initContainer:
         defaultFSGroup: ${APP_UID_LLMKUBE:=65536}

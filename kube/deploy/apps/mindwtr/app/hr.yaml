@@ -51,31 +51,31 @@ spec:
                   periodSeconds: 1
                   failureThreshold: 600
                   initialDelaySeconds: 5
-      app:
-        type: deployment
-        replicas: 1
-        pod:
-          labels:
-            ingress.home.arpa/envoy-internal: allow
-        containers:
-          app: &ct
-            image: &img
-              repository: ghcr.io/dongdongbh/mindwtr-app
-              tag: 1.4.0@sha256:110da0379610e927b944804212f6361992d5f0bd24da30c24693263e2ebf08bb
-            env: &env
-              TZ: "${CONFIG_TZ}"
-            securityContext: *sc
-            resources:
-              requests:
-                cpu: "10m"
-              limits:
-                cpu: "4"
-                memory: "100Mi"
-            probes:
-              liveness:
-                enabled: true
-              readiness:
-                enabled: true
+      # app:
+      #   type: deployment
+      #   replicas: 1
+      #   pod:
+      #     labels:
+      #       ingress.home.arpa/envoy-internal: allow
+      #   containers:
+      #     app: &ct
+      #       image: &img
+      #         repository: ghcr.io/dongdongbh/mindwtr-app
+      #         tag: 1.4.0@sha256:110da0379610e927b944804212f6361992d5f0bd24da30c24693263e2ebf08bb
+      #       env: &env
+      #         TZ: "${CONFIG_TZ}"
+      #       securityContext: *sc
+      #       resources:
+      #         requests:
+      #           cpu: "10m"
+      #         limits:
+      #           cpu: "4"
+      #           memory: "100Mi"
+      #       probes:
+      #         liveness:
+      #           enabled: true
+      #         readiness:
+      #           enabled: true
     service:
       cloud:
         controller: cloud
@@ -85,25 +85,25 @@ spec:
             targetPort: 8787
             protocol: HTTP
             appProtocol: http
-      app:
-        controller: app
-        ports:
-          http:
-            port: 80
-            targetPort: 5173
-            protocol: HTTP
-            appProtocol: http
+      # app:
+      #   controller: app
+      #   ports:
+      #     http:
+      #       port: 80
+      #       targetPort: 5173
+      #       protocol: HTTP
+      #       appProtocol: http
     route:
-      app:
-        hostnames: ["${APP_DNS_MINDWTR:=mindwtr}"]
-        parentRefs:
-          - name: envoy-internal
-            namespace: ingress
-            sectionName: internal
-        rules:
-          - backendRefs:
-              - identifier: app
-                port: 80
+      # app:
+      #   hostnames: ["${APP_DNS_MINDWTR:=mindwtr}"]
+      #   parentRefs:
+      #     - name: envoy-internal
+      #       namespace: ingress
+      #       sectionName: internal
+      #   rules:
+      #     - backendRefs:
+      #         - identifier: app
+      #           port: 80
       cloud:
         hostnames: ["${APP_DNS_MINDWTR_CLOUD:=mindwtr-cloud}"]
         parentRefs:
