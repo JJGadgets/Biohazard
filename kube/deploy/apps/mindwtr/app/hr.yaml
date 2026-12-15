@@ -51,6 +51,59 @@ spec:
                   periodSeconds: 1
                   failureThreshold: 600
                   initialDelaySeconds: 5
+      mcp:
+        type: deployment
+        replicas: 1
+        pod:
+          labels:
+            ingress.internal/toolhive: allow
+        containers:
+          mcp:
+            image:
+              repository: ghcr.io/dongdongbh/mindwtr-mcp
+              tag: 1.1.16@sha256:3d3ddc827cedc87dadc87234ffea69811ff923a304f2ff25c934c5fc4b212328
+            env:
+              TZ: "${CONFIG_TZ}"
+              MINDWTR_MCP_CLOUD_URL: "http://mindwtr-cloud.mindwtr.svc.cluster.local"
+              MINDWTR_MCP_HTTP: "true"
+              MINDWTR_MCP_HTTP_HOST: "0.0.0.0"
+              MINDWTR_MCP_HTTP_PORT: "8080"
+              MINDWTR_MCP_CLOUD_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: mindwtr-secrets
+                    key: MINDWTR_MCP_CLOUD_TOKEN
+              MINDWTR_MCP_HTTP_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: mindwtr-secrets
+                    key: MINDWTR_MCP_HTTP_TOKEN
+            securityContext: *sc
+            resources:
+              requests:
+                cpu: "10m"
+              limits:
+                cpu: "4"
+                memory: "300Mi"
+            ports:
+              - name: http
+                containerPort: 8080
+            probes:
+              liveness: &mcpprobe
+                enabled: true
+                type: HTTP
+                path: /healthz
+                port: http
+                spec:
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              readiness:
+                <<: *mcpprobe
+                spec:
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
       # app:
       #   type: deployment
       #   replicas: 1
@@ -83,6 +136,14 @@ spec:
           http:
             port: 80
             targetPort: 8787
+            protocol: HTTP
+            appProtocol: http
+      mcp:
+        controller: mcp
+        ports:
+          http:
+            port: 80
+            targetPort: 8080
             protocol: HTTP
             appProtocol: http
       # app:
@@ -126,11 +187,22 @@ spec:
         type: emptyDir
         medium: Memory
         sizeLimit: 16Mi
-        globalMounts:
-          - subPath: cache
-            path: /var/cache/nginx
-          - subPath: run
-            path: /var/run
+        advancedMounts:
+          cloud:
+            app:
+              - subPath: cache
+                path: /var/cache/nginx
+              - subPath: run
+                path: /var/run
+      tmp-mcp:
+        type: emptyDir
+        medium: Memory
+        sizeLimit: 50Mi
+        advancedMounts:
+          mcp:
+            mcp:
+              - subPath: tmp
+                path: /tmp
       # tmp:
       #   type: emptyDir
       #   medium: Memory
@@ -166,14 +238,6 @@ spec:
           ingress:
             - from:
                 - podSelector: {}
-            - from:
-                - podSelector:
-                    matchLabels:
-                      app: mindwtr
-                      toolhive-name: mindwtr
-                  namespaceSelector:
-                    matchLabels:
-                      kubernetes.io/metadata.name: mcp
           egress:
             - to:
                 - podSelector: {}
