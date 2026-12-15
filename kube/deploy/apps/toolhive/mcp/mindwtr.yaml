@@ -1,111 +1,19 @@
 ---
-# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/toolhive.stacklok.dev/mcpserver_v1alpha1.json
+# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/toolhive.stacklok.dev/mcpserverentry_v1alpha1.json
 apiVersion: toolhive.stacklok.dev/v1alpha1
-kind: MCPServer
+kind: MCPServerEntry
 metadata:
   name: mindwtr
   namespace: mcp
 spec:
-  image: ghcr.io/dongdongbh/mindwtr-mcp:1.1.16@sha256:3d3ddc827cedc87dadc87234ffea69811ff923a304f2ff25c934c5fc4b212328
-  transport: streamable-http
-  mcpPort: 8080
   groupRef:
     name: mcp
-  externalAuthConfigRef:
-    name: mindwtr
-  env:
-    - name: MINDWTR_MCP_CLOUD_URL
-      value: "http://mindwtr-cloud.mindwtr.svc.cluster.local"
-    - name: MINDWTR_MCP_HTTP
-      value: "true"
-    - name: MINDWTR_MCP_HTTP_HOST
-      value: "0.0.0.0"
-    - name: MINDWTR_MCP_HTTP_PORT
-      value: "8080"
-  secrets:
-    - name: toolhive-secrets
-      key: MINDWTR_MCP_CLOUD_TOKEN
-      targetEnvName: MINDWTR_MCP_CLOUD_TOKEN
-    - name: toolhive-secrets
-      key: MINDWTR_MCP_HTTP_TOKEN
-      targetEnvName: MINDWTR_MCP_HTTP_TOKEN
-  resourceOverrides:
-    proxyDeployment:
-      podTemplateMetadataOverrides:
-        labels:
-          egress.home.arpa/apiserver: allow
-          ingress.internal/toolhive: allow
-  podTemplateSpec:
-    spec:
-      runtimeClassName: gvisor
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: &uid 65532
-        runAsGroup: *uid
-        fsGroup: *uid
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: mcp
-          securityContext:
-            privileged: false
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            runAsNonRoot: true
-            runAsUser: *uid
-            runAsGroup: *uid
-            capabilities:
-              drop: [ALL]
-            seccompProfile:
-              type: RuntimeDefault
-          resources:
-            requests:
-              cpu: 10m
-            limits:
-              cpu: "4"
-              memory: 300Mi
-          volumeMounts:
-            - name: tmp
-              subPath: tmp
-              mountPath: /tmp
-      volumes:
-        - name: tmp
-          emptyDir:
-            medium: Memory
-            sizeLimit: 50Mi
----
-# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/toolhive.stacklok.dev/mcpexternalauthconfig_v1beta1.json
-apiVersion: toolhive.stacklok.dev/v1beta1
-kind: MCPExternalAuthConfig
-metadata:
-  name: mindwtr
-  namespace: mcp
-spec:
-  # headerInjection does nothing on the MCPServer proxy. The VirtualMCPServer applies it when it calls this backend.
-  type: headerInjection
-  headerInjection:
-    headerName: Authorization
-    # The secret value is the full "Bearer <token>" header value.
-    valueSecretRef:
-      name: toolhive-secrets
-      key: MINDWTR_MCP_HTTP_TOKEN_BEARER
----
-# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  name: &app mindwtr-mcp
-  namespace: mcp
-spec:
-  endpointSelector:
-    matchLabels:
-      toolhive: "true"
-      app: mindwtr
-      toolhive-name: mindwtr
-  egress:
-    - toEndpoints:
-        - matchLabels:
-            io.kubernetes.pod.namespace: mindwtr
-            app.kubernetes.io/name: mindwtr
+  remoteUrl: http://mindwtr-mcp.mindwtr.svc.cluster.local/mcp
+  transport: streamable-http
+  allowPrivateEndpoint: true
+  headerForward:
+    addHeadersFromSecret:
+      - headerName: Authorization
+        valueSecretRef:
+          name: toolhive-secrets
+          key: MINDWTR_MCP_HTTP_TOKEN_BEARER
