@@ -163,5 +163,17 @@ spec:
         podSelector: {}
         policyTypes: [Ingress, Egress]
         rules:
-          ingress: [from: [{podSelector: {}}]]
-          egress: [to: [{podSelector: {}}]]
+          ingress:
+            - from:
+                - podSelector: {}
+            - from:
+                - podSelector:
+                    matchLabels:
+                      app: mindwtr
+                      toolhive-name: mindwtr
+                  namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: mcp
+          egress:
+            - to:
+                - podSelector: {}
