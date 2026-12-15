@@ -51,31 +51,92 @@ spec:
                   periodSeconds: 1
                   failureThreshold: 600
                   initialDelaySeconds: 5
-      # app:
-      #   type: deployment
-      #   replicas: 1
-      #   pod:
-      #     labels:
-      #       ingress.home.arpa/envoy-internal: allow
-      #   containers:
-      #     app: &ct
-      #       image: &img
-      #         repository: ghcr.io/dongdongbh/mindwtr-app
-      #         tag: 1.4.0@sha256:110da0379610e927b944804212f6361992d5f0bd24da30c24693263e2ebf08bb
-      #       env: &env
-      #         TZ: "${CONFIG_TZ}"
-      #       securityContext: *sc
-      #       resources:
-      #         requests:
-      #           cpu: "10m"
-      #         limits:
-      #           cpu: "4"
-      #           memory: "100Mi"
-      #       probes:
-      #         liveness:
-      #           enabled: true
-      #         readiness:
-      #           enabled: true
+      mcp:
+        type: deployment
+        replicas: 1
+        pod:
+          labels:
+            ingress.internal/toolhive: allow
+        containers:
+          mcp:
+            image:
+              repository: ghcr.io/dongdongbh/mindwtr-mcp
+              tag: 1.1.16@sha256:3d3ddc827cedc87dadc87234ffea69811ff923a304f2ff25c934c5fc4b212328
+            env:
+              TZ: "${CONFIG_TZ}"
+              MINDWTR_MCP_CLOUD_URL: "http://mindwtr-cloud.mindwtr.svc.cluster.local"
+              MINDWTR_MCP_HTTP: "true"
+              MINDWTR_MCP_HTTP_HOST: "0.0.0.0"
+              MINDWTR_MCP_HTTP_PORT: "8080"
+              MINDWTR_MCP_CLOUD_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: mindwtr-secrets
+                    key: MINDWTR_MCP_CLOUD_TOKEN
+              MINDWTR_MCP_HTTP_TOKEN:
+                valueFrom:
+                  secretKeyRef:
+                    name: mindwtr-secrets
+                    key: MINDWTR_MCP_HTTP_TOKEN
+            securityContext: *sc
+            resources:
+              requests:
+                cpu: "10m"
+              limits:
+                cpu: "4"
+                memory: "300Mi"
+            ports:
+              - name: http
+                containerPort: 8080
+            probes:
+              liveness: &mcpprobe
+                enabled: true
+                type: HTTP
+                path: /healthz
+                port: http
+                spec:
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              readiness:
+                <<: *mcpprobe
+                spec:
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+      app:
+        type: deployment
+        replicas: 1
+        pod:
+          labels:
+            ingress.home.arpa/envoy-internal: allow
+        containers:
+          app: &ct
+            image: &img
+              repository: ghcr.io/dongdongbh/mindwtr-app
+              tag: 1.4.0@sha256:110da0379610e927b944804212f6361992d5f0bd24da30c24693263e2ebf08bb
+            command: ["nginx"] # run nginx directly: image entrypoint sw.js copy fails on read-only rootfs
+            args: ["-g", "daemon off;"] # image CMD runs nginx in the foreground
+            env: &env
+              TZ: "${CONFIG_TZ}"
+            securityContext: *sc
+            resources:
+              requests:
+                cpu: "10m"
+              limits:
+                cpu: "4"
+                memory: "100Mi"
+            ports:
+              - name: http
+                containerPort: 5173
+            probes:
+              liveness: &appprobe
+                enabled: true
+                type: HTTP
+                path: /
+                port: http
+              readiness:
+                <<: *appprobe
     service:
       cloud:
         controller: cloud
@@ -85,25 +146,23 @@ spec:
             targetPort: 8787
             protocol: HTTP
             appProtocol: http
-      # app:
-      #   controller: app
-      #   ports:
-      #     http:
-      #       port: 80
-      #       targetPort: 5173
-      #       protocol: HTTP
-      #       appProtocol: http
+      mcp:
+        controller: mcp
+        ports:
+          http:
+            port: 80
+            targetPort: 8080
+            protocol: HTTP
+            appProtocol: http
+      app:
+        controller: app
+        ports:
+          http:
+            port: 80
+            targetPort: 5173
+            protocol: HTTP
+            appProtocol: http
     route:
-      # app:
-      #   hostnames: ["${APP_DNS_MINDWTR:=mindwtr}"]
-      #   parentRefs:
-      #     - name: envoy-internal
-      #       namespace: ingress
-      #       sectionName: internal
-      #   rules:
-      #     - backendRefs:
-      #         - identifier: app
-      #           port: 80
       cloud:
         hostnames: ["${APP_DNS_MINDWTR_CLOUD:=mindwtr-cloud}"]
         parentRefs:
@@ -113,6 +172,16 @@ spec:
         rules:
           - backendRefs:
               - identifier: cloud
+                port: 80
+      app:
+        hostnames: ["${APP_DNS_MINDWTR:=mindwtr}"]
+        parentRefs:
+          - name: envoy-internal
+            namespace: ingress
+            sectionName: internal
+        rules:
+          - backendRefs:
+              - identifier: app
                 port: 80
     persistence:
       data:
@@ -126,18 +195,22 @@ spec:
         type: emptyDir
         medium: Memory
         sizeLimit: 16Mi
-        globalMounts:
-          - subPath: cache
-            path: /var/cache/nginx
-          - subPath: run
-            path: /var/run
-      # tmp:
-      #   type: emptyDir
-      #   medium: Memory
-      #   sizeLimit: 16Mi
-      #   globalMounts:
-      #     - subPath: tmp
-      #       path: /tmp
+        advancedMounts:
+          app:
+            app:
+              - subPath: cache
+                path: /var/cache/nginx
+              - subPath: run
+                path: /run
+      tmp-mcp:
+        type: emptyDir
+        medium: Memory
+        sizeLimit: 50Mi
+        advancedMounts:
+          mcp:
+            mcp:
+              - subPath: tmp
+                path: /tmp
     defaultPodOptions:
       dnsConfig:
         options:
@@ -166,14 +239,6 @@ spec:
           ingress:
             - from:
                 - podSelector: {}
-            - from:
-                - podSelector:
-                    matchLabels:
-                      app: mindwtr
-                      toolhive-name: mindwtr
-                  namespaceSelector:
-                    matchLabels:
-                      kubernetes.io/metadata.name: mcp
           egress:
             - to:
                 - podSelector: {}
