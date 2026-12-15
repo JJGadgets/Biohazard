@@ -253,9 +253,10 @@ spec:
             path: *pvc
         advancedMounts:
           app:
-            app:
+            app: &oc-pvc
               - subPath: openclaw
                 path: /home/openclaw/.openclaw # tmp for migration
+            setup: *oc-pvc
             opencode:
               - subPath: opencode-share
                 path: /home/openclaw/.local/share/opencode
