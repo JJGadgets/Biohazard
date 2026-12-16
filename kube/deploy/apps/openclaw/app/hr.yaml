@@ -192,15 +192,6 @@ spec:
                   echo 'OpenClaw has not been setup, please exec to this container and run `openclaw setup` for the app to startup!';
                   sleep 60;
                 done;
-                umask 077
-                mkdir -p /mnt/home/data
-                mkdir -p /mnt/home/data/.openclaw
-                mkdir -p /mnt/state/data
-
-                for dir in /mnt/home/data /mnt/state/data; do
-                  test "$(stat -c '%u:%g' "$dir")" = "1000:1000"
-                  chmod 0700 "$dir"
-                done
             env: *env
             securityContext: *sc
     service:
