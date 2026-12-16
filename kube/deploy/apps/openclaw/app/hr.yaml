@@ -150,7 +150,39 @@ spec:
         serviceAccount:
           identifier: app
         initContainers:
-          setup:
+          01-permissions:
+            image: *img
+            command:
+              - sh
+              - -ec
+              - |
+                umask 077
+
+                for dir in \
+                  /mnt/data/data \
+                  /mnt/data/openclaw \
+                  /mnt/data/opencode-share \
+                  /mnt/data/opencode-state \
+                  /mnt/data/opencode-home \
+                  /mnt/data/qwen \
+                  /mnt/data/qwen-code-workspace \
+                  /mnt/data/codex \
+                  /mnt/misc/brew \
+                  /mnt/misc/nix \
+                  /mnt/misc/go \
+                  /mnt/misc/go-local \
+                  /mnt/misc/mise \
+                  /mnt/misc/gradle \
+                  /mnt/misc/cache; do
+
+                  mkdir -p "$dir"
+
+                  if [ "$(stat -c '%u:%g' "$dir")" != "1000:1000" ]; then
+                    echo "WARNING: Incorrect ownership: $dir" >&2
+                  fi
+                done
+            securityContext: *sc
+          02-openclaw-setup:
             image: *img
             command:
               - "sh"
@@ -160,6 +192,15 @@ spec:
                   echo 'OpenClaw has not been setup, please exec to this container and run `openclaw setup` for the app to startup!';
                   sleep 60;
                 done;
+                umask 077
+                mkdir -p /mnt/home/data
+                mkdir -p /mnt/home/data/.openclaw
+                mkdir -p /mnt/state/data
+
+                for dir in /mnt/home/data /mnt/state/data; do
+                  test "$(stat -c '%u:%g' "$dir")" = "1000:1000"
+                  chmod 0700 "$dir"
+                done
             env: *env
             securityContext: *sc
     service:
@@ -256,7 +297,9 @@ spec:
             app: &oc-pvc
               - subPath: openclaw
                 path: /home/openclaw/.openclaw # tmp for migration
-            setup: *oc-pvc
+            01-permissions:
+              - path: /mnt/data
+            02-openclaw-setup: *oc-pvc
             opencode:
               - subPath: opencode-share
                 path: /home/openclaw/.local/share/opencode
@@ -289,6 +332,10 @@ spec:
             path: /home/openclaw/.gradle
           - subPath: cache
             path: /home/openclaw/.cache
+        advancedMounts:
+          app:
+            01-permissions:
+              - path: /mnt/misc
       tmp:
         type: emptyDir
         medium: Memory
