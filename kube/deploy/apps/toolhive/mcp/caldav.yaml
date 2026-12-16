@@ -1,0 +1,82 @@
+---
+# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/toolhive.stacklok.dev/mcpserver_v1alpha1.json
+apiVersion: toolhive.stacklok.dev/v1alpha1
+kind: MCPServer
+metadata:
+  name: caldav
+  namespace: mcp
+spec:
+  image: ghcr.io/ni-c/caldav-mcp:0.2.2@sha256:b3e52c5687d82808edb5f3e16393a29cd07287f057b3df5651b7e54f3106766c
+  transport: stdio # default; explicit for clarity
+  groupRef:
+    name: mcp
+  env:
+    - name: CALDAV_URL
+      value: http://radicale.radicale.svc.cluster.local # Radicale Service, port 80 -> targetPort 8080
+    - name: CALDAV_ALLOW_PLAINTEXT
+      value: "true" # required for plain http to non-loopback host; AGENTS.md waives intra-cluster TLS
+    - name: CALDAV_TIMEZONE
+      value: Asia/Singapore
+  secrets:
+    - name: toolhive-secrets
+      key: CALDAV_USERNAME
+    - name: toolhive-secrets
+      key: CALDAV_PASSWORD
+  resourceOverrides:
+    proxyDeployment:
+      podTemplateMetadataOverrides:
+        labels:
+          egress.home.arpa/apiserver: allow # proxy attaches to pods via API server SPDY
+          ingress.internal/toolhive: allow # opts proxy pod into VMCP ingress CCNP
+  podTemplateSpec:
+    spec:
+      runtimeClassName: gvisor
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: &uid 1000 # upstream node user in node:26-alpine
+        runAsGroup: *uid
+        fsGroup: *uid
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: *uid
+            runAsGroup: *uid
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 10m
+            limits:
+              cpu: "1"
+              memory: 512Mi
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: &app caldav
+  namespace: mcp
+spec:
+  endpointSelector:
+    matchLabels: # StatefulSet pod labels set by the toolhive proxy-runner
+      app: caldav
+      toolhive: "true"
+  egress: # egress half of the caldav-radicale netpol pair; ingress half is in kube/deploy/apps/radicale/app/netpol.yaml
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: radicale
+            app.kubernetes.io/name: radicale
+      toPorts:
+        - ports:
+            - port: "8080" # pod target port; Radicale Service maps 80 -> 8080
+              protocol: TCP
