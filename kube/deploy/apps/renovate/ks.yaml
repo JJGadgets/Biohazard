@@ -1,0 +1,36 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: renovate-app
+  namespace: &ns renovate
+  labels: &l
+    app.kubernetes.io/name: "renovate"
+spec:
+  targetNamespace: *ns
+  commonMetadata:
+    labels: *l
+  path: ./kube/deploy/apps/renovate/app
+  components:
+    - ../../../core/flux-system/alerts/template/
+  dependsOn:
+    - name: crds
+      namespace: flux-system
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: renovate-jobs
+  namespace: &ns renovate
+  labels: &l
+    app.kubernetes.io/name: "renovate"
+spec:
+  targetNamespace: *ns
+  commonMetadata:
+    labels: *l
+  path: ./kube/deploy/apps/renovate/jobs
+  dependsOn:
+    - name: crds
+      namespace: flux-system
+    - name: renovate-app
+      namespace: *ns
