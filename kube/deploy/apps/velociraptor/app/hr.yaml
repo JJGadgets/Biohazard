@@ -41,7 +41,7 @@ spec:
         primary: true
         ingressClassName: "nginx-internal"
         annotations:
-          external-dns.alpha.kubernetes.io/target: "${IP_EC2_INGRESS:=10.255.255.1}"
+          external-dns.alpha.kubernetes.io/target: "${IP_EC2_INGRESS:=127.0.0.1}"
         hosts:
           - host: &host "${APP_DNS_VELOCIRAPTOR:=velociraptor.internal}"
             paths:

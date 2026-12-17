@@ -35,8 +35,8 @@ spec:
               tag: "server-3.7.5"
             env: &env
               TZ: "${CONFIG_TZ:=Asia/Singapore}"
-              PUBLIC_URL: "http://${APP_IP_REACTIVE_RESUME:=10.255.255.1}:3000"
-              PUBLIC_SERVER_URL: "http://${APP_IP_REACTIVE_RESUME:=10.255.255.1}:3100"
+              PUBLIC_URL: "http://${APP_IP_REACTIVE_RESUME:=127.0.0.1}:3000"
+              PUBLIC_SERVER_URL: "http://${APP_IP_REACTIVE_RESUME:=127.0.0.1}:3100"
               STORAGE_URL_PREFIX: "https://${APP_DNS_RGW_S3:=rgw.internal}/reactive-resume-media"
               POSTGRES_HOST: "pg-home-rw.pg.svc.cluster.local"
               POSTGRES_DB:
@@ -103,7 +103,7 @@ spec:
         type: LoadBalancer
         externalTrafficPolicy: Cluster
         annotations:
-          "io.cilium/lb-ipam-ips": "${APP_IP_REACTIVE_RESUME:=10.255.255.1}"
+          "io.cilium/lb-ipam-ips": "${APP_IP_REACTIVE_RESUME:=127.0.0.1}"
         ports:
           http:
             port: 3100
