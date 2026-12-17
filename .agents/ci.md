@@ -1,6 +1,6 @@
 # CI (GitHub Actions)
 
-- **Flux Diff** — runs `flux-local` diff on PRs against `main`, posts results as PR comments. All PRs to `main` trigger this.
+- **Flux Diff** — konflate (in-cluster, internal UI ${APP_DNS_KONFLATE}) renders every open PR against main with flate and posts the commit status `Flux Diff (kube, kustomization)` plus a summary PR comment as the CI GitHub App. Webhook: https://${APP_DNS_KONFLATE_WEBHOOK}/hooks (secret in 1Password item "konflate - biohazard"). Replaces the former flux-local GitHub Actions workflow; the automerge ruleset required check is satisfied by konflate's status after the ruleset integration_id is switched to the BOT App ID (see ADR-0004 + PR runbook).
 - **Renovate** — hourly, opens PRs for dependency updates. Most automerge. Uses semantic commits with scopes like `oci/<image>`, `helm/<chart>`, `mise/<tool>`, `gha/<action>`.
 - **Flux Localhost Build** — rebuilds `kube/bootstrap/flux/flux-install-localhost-manifests.yaml` on Flux version bump, opens a PR.
 - **OSTree Build** — weekly (Fri), builds and pushes OSTree images to GHCR.
