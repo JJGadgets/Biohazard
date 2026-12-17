@@ -11,9 +11,7 @@ spec:
     kind: ClusterSecretStore
     name: 1p
   dataFrom:
-    - extract: # cluster-wide provider reads both items; keep dual extract
-        key: ".Biohazard-Vars"
-    - extract: # DNS_MAIN_CF item location unclear; keep dual extract
+    - extract: # lowercase key required by the 1Password Connect provider
         key: ".${CLUSTER_NAME}-vars"
   target:
     creationPolicy: Owner
@@ -29,4 +27,4 @@ spec:
         APP_DNS_KONFLATE_WEBHOOK: '{{ .APP_DNS_KONFLATE_WEBHOOK }}' # public webhook FQDN (route-webhook.yaml hostname)
         KONFLATE_APP_CLIENT_ID: '{{ .KONFLATE_APP_CLIENT_ID }}' # BOT GitHub App client id (public identifier, safe in vars)
         # Other cluster-wide vars
-        DNS_MAIN_CF: '{{ .DNS_MAIN_CF }}' # Cloudflare tunnel target (route-webhook.yaml external-dns annotation)
+        DNS_CF: '{{ .DNS_CF }}' # Cloudflare DNS domain (webhook route external-dns target)
