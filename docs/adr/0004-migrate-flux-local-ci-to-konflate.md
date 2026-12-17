@@ -64,7 +64,7 @@ konflate configuration (chosen values):
 - Secrets: `secret.existingSecret=konflate-secrets`, populated by ExternalSecret from 1Password item "konflate - biohazard". Keys: `KONFLATE_WEBHOOK_SECRET` and `KONFLATE_APP_PRIVATE_KEY`. No secret enters Git.
 - `refreshInterval=30m` as a missed-webhook backstop.
 - `renderForkPrs=false`: forks are an SSRF and untrusted-code surface and stay hidden.
-- Persistence: RWO PVC, 10Gi, storageClass `block-2`. This is a disposable render cache, not application data, so there is no VolSync backup and the PVC is chart-managed (no separate VolSync PVC Kustomization).
+- Persistence: RWO PVC, 10Gi, storageClass `block-ssd-ec-2-1` (Ceph erasure-coded k=2,m=1 pool — the lowest total storage use across disks; acceptable because the data is a disposable render cache). There is no VolSync backup and the PVC is chart-managed (no separate VolSync PVC Kustomization).
 - Memory limit 2Gi. Chart guidance says sweeping renders of about 180 apps can exceed 1Gi; this repo has about 200 Kustomizations.
 - PDB maxUnavailable 1; single instance, no horizontal scale.
 - ServiceMonitor enabled for VictoriaMetrics scraping; pod label `prom.home.arpa/kps: allow`.
@@ -157,7 +157,7 @@ Negative:
 
 - The ruleset integration switch is a manual admin step. If it is mis-ordered, automerge is blocked until it is fixed; the runbook gates the order.
 - Five HelmRelease render-default fixes are required first, as a separate atomic commit.
-- konflate is a new always-on workload: a single replica with Recreate strategy and an RWO PVC, so the pod must land on a node with the `block-2` storage class; PDB maxUnavailable 1 limits voluntary disruption.
+- konflate is a new always-on workload: a single replica with Recreate strategy and an RWO PVC, so the pod must land on a node with the `block-ssd-ec-2-1` storage class; PDB maxUnavailable 1 limits voluntary disruption.
 - Render failures on main block the check until fixed; the `flate test all` gate in review is the mitigation.
 - 0.x chart updates do not automerge; each needs manual review.
 - The SOPS file `velociraptor config.sops.yaml` renders as placeholders identically on both sides: no noise, no decryption.

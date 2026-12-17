@@ -66,7 +66,7 @@ HTTPRoutes:
 
 Hostname assumption (flagged for owner confirmation): ${APP_DNS_KONFLATE_WEBHOOK} is a new 1Password variable, and the assumption is that it is a subdomain of ${DNS_MAIN}, so it matches the external listener with the long-domain-tls certificate. If the hostname is instead under *.jjgadgets.tech, the route must use sectionName public instead.
 
-DNS: both routes carry the external-dns annotations matching the WIP ingress pattern: target ${DNS_MAIN_CF}, cloudflare-proxied "true".
+DNS: both routes carry the external-dns annotations: target ${DNS_CF}, cloudflare-proxied "true".
 
 Network policy corrections (default-deny repo; label-based opt-in per AGENTS.md):
 
