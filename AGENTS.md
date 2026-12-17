@@ -2,7 +2,7 @@
 
 This is JJGadgets' homelab monorepo, covering all machines in the home infrastructure. The primary focus is the "biohazard" production Kubernetes cluster on Talos Linux, reconciled by Flux from this repo. There is no application code to build, lint, typecheck, or test — everything is Kubernetes YAML, Talos config, dotfiles, and OSTree build scripts. Verify Kubernetes changes with `flux-local` (pipx) or `kustomize build`, not a test suite.
 
-This is a personal "production" environment used to explore security solutions and infrastructure patterns in a real-world setting. "Glorifying jank that *works*" is the operating philosophy.
+This is a personal "production" environment used to explore security solutions and infrastructure patterns in a real-world setting.
 
 Before making any changes or running anything, always refer to the additional documentation in [`.agents/`](.agents/) — it contains detailed topic-specific guides that expand on the summaries in this file.
 
@@ -22,7 +22,7 @@ All agents must follow these rules:
 
 4. Always pin all software versions, including adding digests/hashes.
 
-5. Always use subagents to build code, but avoid parallelism with subagents.
+5. Always use subagents to build code.
 
 6. Security should always be the first consideration.
 
@@ -102,7 +102,7 @@ See [`.agents/security.md`](.agents/security.md) for full principles explanation
 
 - GitOps only: don't make imperative `kubectl apply` changes for ongoing state — everything lives in Git and is reconciled by Flux.
 - `driftDetection.mode: warn` is set globally on HelmReleases; `/spec/replicas` is ignored so you can scale for debugging without Helm reverting it.
-- Renovate ignorePaths: `**/archive/**`, `**/.archive/**`, `./.git`, `**/ignore/**` — do not reference `.archive/`.
+- Renovate ignorePaths: `**/archive/**`, `**/.archive/**`, `**/**.sops.**`, `./.git`, `**/ignore/**` — do not reference `.archive/`.
 - Commit signing is enabled (see `task gitconfig`).
 - All network access is default-deny except explicit shared allowances; apps must opt into necessary paths using existing labels or narrowly scoped policies.
 - Prefer defense-in-depth: user namespaces or gvisor/kata runtime isolation as appropriate + CiliumNetworkPolicy + Authentik auth + TLS hardening + security headers.
@@ -119,6 +119,7 @@ Detailed documentation is split across topic files under `.agents/`:
 | File | Topic |
 |------|-------|
 | [`.agents/flux.md`](.agents/flux.md) | Multi-cluster setup, Flux labels, PostBuild substitution, secrets management |
+| [`.agents/FLATE.md`](.agents/FLATE.md) | Offline Flux rendering and diffing via flate (no cluster/CLI dependencies) |
 | [`.agents/core-components.md`](.agents/core-components.md) | Kubernetes core components reference table |
 | [`.agents/security.md`](.agents/security.md) | Security practices and defense-in-depth measures |
 | [`.agents/storage.md`](.agents/storage.md) | Storage stack (Rook-Ceph, democratic-csi, VolSync, StorageClass guide) |
