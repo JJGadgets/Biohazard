@@ -1,0 +1,37 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: &app paca
+  namespace: *app
+spec:
+  endpointSelector: # chart pods only; pg-paca is governed by the CNPG template policies
+    matchLabels:
+      app.kubernetes.io/name: paca
+  ingress:
+    # chart pods may talk to each other
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: paca
+    # sandboxes may reach the api and gateway on 8080
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: paca-sandbox
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+  egress:
+    # chart pods may talk to each other
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: paca
+    # agent-runner manages the sandbox pods; only goose serve is reachable
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: paca-sandbox
+      toPorts:
+        - ports:
+            - port: "3284"
+              protocol: TCP
