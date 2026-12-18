@@ -1,0 +1,14 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: volsync
+resources:
+  - dashboards.yaml
+configMapGenerator:
+  - name: volsync-dashboards
+    files:
+      - volsync.json # grafana.com gnetId 21356 revision 3
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: "disabled"

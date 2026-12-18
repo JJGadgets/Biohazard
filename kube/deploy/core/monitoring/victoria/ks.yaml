@@ -28,6 +28,7 @@ spec:
   dependsOn:
     - name: 1-core-monitoring-victoria-app
     - name: victoria-pvc
+    - name: 1-core-monitoring-grafana-operator
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -73,6 +74,7 @@ spec:
   dependsOn:
     - name: 1-core-monitoring-victoria-app
     - name: 1-core-monitoring-victoria-logs-pvc
+    - name: 1-core-monitoring-grafana-operator
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

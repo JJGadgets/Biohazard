@@ -1,0 +1,17 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+resources:
+  - dashboards.yaml
+configMapGenerator:
+  - name: victoria-dashboards
+    files:
+      - vmsingle.json # grafana.com gnetId 10229 revision 35
+      - vmagent.json # grafana.com gnetId 12683 revision 17
+      - vmalert.json # grafana.com gnetId 14950 revision 10
+      - operator.json # grafana.com gnetId 17869 revision 2
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: "disabled"

@@ -1,0 +1,266 @@
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-apiserver
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-apiserver
+    key: apiserver.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-cluster-total
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-cluster-total
+    key: cluster-total.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-etcd
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-etcd
+    key: etcd.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-grafana-overview
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-grafana-overview
+    key: grafana-overview.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-k8s-coredns
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-k8s-coredns
+    key: k8s-coredns.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-k8s-resources-cluster
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-k8s-resources-cluster
+    key: k8s-resources-cluster.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-k8s-resources-multicluster
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-k8s-resources-multicluster
+    key: k8s-resources-multicluster.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-k8s-resources-namespace
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-k8s-resources-namespace
+    key: k8s-resources-namespace.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-k8s-resources-node
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-k8s-resources-node
+    key: k8s-resources-node.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-k8s-resources-pod
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-k8s-resources-pod
+    key: k8s-resources-pod.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-k8s-resources-workload
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-k8s-resources-workload
+    key: k8s-resources-workload.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-k8s-resources-workloads-namespace
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-k8s-resources-workloads-namespace
+    key: k8s-resources-workloads-namespace.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-kubelet
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-kubelet
+    key: kubelet.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-namespace-by-pod
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-namespace-by-pod
+    key: namespace-by-pod.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-namespace-by-workload
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-namespace-by-workload
+    key: namespace-by-workload.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-persistentvolumesusage
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-persistentvolumesusage
+    key: persistentvolumesusage.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-pod-total
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-pod-total
+    key: pod-total.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-prometheus
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-prometheus
+    key: prometheus.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: kps-workload-total
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  folder: Kubernetes
+  configMapRef:
+    name: kps-workload-total
+    key: workload-total.json

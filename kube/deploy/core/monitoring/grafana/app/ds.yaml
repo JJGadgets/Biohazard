@@ -1,0 +1,57 @@
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDatasource
+metadata:
+  name: prometheus
+  namespace: monitoring
+spec:
+  instanceSelector: # same namespace as the Grafana CR, no cross-namespace import needed
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  uid: prometheus
+  datasource:
+    name: Prometheus
+    type: prometheus # VictoriaMetrics datasource is wonky and does not work, this at least works
+    url: "http://vmsingle-alerts.monitoring.svc.cluster.local:8429"
+    access: proxy
+    isDefault: true
+    jsonData:
+      prometheusType: Prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDatasource
+metadata:
+  name: victoriametrics
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  uid: victoriametrics
+  datasource:
+    name: VictoriaMetrics
+    type: prometheus # VictoriaMetrics datasource is wonky and does not work, this at least works
+    url: "http://vmsingle-victoria.monitoring.svc.cluster.local:8429"
+    access: proxy
+    isDefault: false
+    jsonData:
+      prometheusType: Prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDatasource
+metadata:
+  name: alertmanager
+  namespace: monitoring
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  uid: alertmanager
+  datasource:
+    name: AlertManager
+    type: alertmanager
+    url: "http://alertmanager-local.monitoring.svc.cluster.local:9093"
+    access: proxy
+    isDefault: false
+    jsonData:
+      implementation: prometheus
