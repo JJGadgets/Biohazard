@@ -1,0 +1,28 @@
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: &name "${CLUSTER_NAME:=biohazard}-vars"
+  namespace: rethink
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: 1p
+  dataFrom:
+    - extract:
+        key: ".${CLUSTER_NAME}-vars"
+    - extract:
+        key: "Mosquitto - ${CLUSTER_NAME}"
+    - extract:
+        key: "Rethink - ${CLUSTER_NAME}"
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: *name
+    template:
+      type: Opaque
+      data:
+        CLUSTER_NAME: "${CLUSTER_NAME:=biohazard}"
+        APP_DNS_MOSQUITTO: '{{ .APP_DNS_MOSQUITTO }}'
+        APP_IP_RETHINK: '{{ .APP_IP_RETHINK }}'
+        IP_LG_WASHING_MACHINE_CIDR: '{{ .IP_LG_WASHING_MACHINE_CIDR }}'
