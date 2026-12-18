@@ -1,7 +1,7 @@
 ---
 # yaml-language-server: $schema=https://raw.githubusercontent.com/budimanjojo/talhelper/master/pkg/config/schemas/talconfig.json
 clusterName: biohazard
-talosVersion: v1.13.12
+talosVersion: v1.13.14
 kubernetesVersion: v1.35.4
 endpoint: "https://c.${DNS_CLUSTER}:6443"
 allowSchedulingOnMasters: true
@@ -230,9 +230,24 @@ nodes:
             devices.virtual.powercap.intel-rapl.intel-rapl:0.constraint_0_power_limit_uw: "65000000"
             devices.virtual.powercap.intel-rapl.intel-rapl:0.constraint_1_power_limit_uw: "85000000"
             devices.virtual.powercap.intel-rapl.intel-rapl:0.constraint_2_power_limit_uw: "85000000"
+            devices.system.cpu.0.cpufreq.energy_performance_preference: balance_performance
+            devices.system.cpu.1.cpufreq.energy_performance_preference: balance_performance
+            devices.system.cpu.2.cpufreq.energy_performance_preference: balance_performance
+            devices.system.cpu.3.cpufreq.energy_performance_preference: balance_performance
+            devices.system.cpu.4.cpufreq.energy_performance_preference: balance_performance
+            devices.system.cpu.5.cpufreq.energy_performance_preference: balance_performance
+            devices.system.cpu.6.cpufreq.energy_performance_preference: balance_performance
+            devices.system.cpu.7.cpufreq.energy_performance_preference: balance_performance
+            devices.system.cpu.8.cpufreq.energy_performance_preference: balance_power
+            devices.system.cpu.9.cpufreq.energy_performance_preference: balance_power
+            devices.system.cpu.10.cpufreq.energy_performance_preference: balance_power
+            devices.system.cpu.11.cpufreq.energy_performance_preference: balance_power
+            devices.system.cpu.12.cpufreq.energy_performance_preference: balance_power
+            devices.system.cpu.13.cpufreq.energy_performance_preference: balance_power
+            devices.system.cpu.14.cpufreq.energy_performance_preference: balance_power
+            devices.system.cpu.15.cpufreq.energy_performance_preference: balance_power
 
 patches:
-  - "@../../../deploy/core/runtime/gvisor/talos/cri.yaml"
   # set all disks to no scheduler
   - |-
     machine:
@@ -393,6 +408,24 @@ patches:
               discard_unpacked_layers = false
             [plugins."io.containerd.cri.v1.runtime"]
               device_ownership_from_security_context = true
+            [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-systrap]
+              runtime_type = "io.containerd.runsc.v1"
+              runtime_path = "/var/lib/gvisor/current/containerd-shim-runsc-v1"
+              [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-systrap.options]
+                TypeUrl = "io.containerd.runsc.v1.options"
+                ConfigPath = "/var/etc/cri/conf.d/gvisor-runsc-systrap.toml"
+            [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-kvm]
+              runtime_type = "io.containerd.runsc.v1"
+              runtime_path = "/var/lib/gvisor/current/containerd-shim-runsc-v1"
+              [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-kvm.options]
+                TypeUrl = "io.containerd.runsc.v1.options"
+                ConfigPath = "/var/etc/cri/conf.d/gvisor-runsc-kvm.toml"
+            [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-kvm-exclusive]
+              runtime_type = "io.containerd.runsc.v1"
+              runtime_path = "/var/lib/gvisor/current/containerd-shim-runsc-v1"
+              [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-kvm-exclusive.options]
+                TypeUrl = "io.containerd.runsc.v1.options"
+                ConfigPath = "/var/etc/cri/conf.d/gvisor-runsc-kvm-exclusive.toml"
 
   - &nfsMountOptions |
     machine:
@@ -495,6 +528,8 @@ patches:
     kind: WatchdogTimerConfig
     device: /dev/watchdog0
     timeout: 5m
+
+  - &gvisor "@../../../deploy/core/runtime/gvisor/talos/cri.yaml"
 
 controlPlane:
   patches:
@@ -602,3 +637,4 @@ controlPlane:
         scheduler:
           extraArgs:
             feature-gates: PodLevelResources=true
+
