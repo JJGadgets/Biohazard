@@ -11,8 +11,10 @@ spec:
     kind: ClusterSecretStore
     name: 1p
   dataFrom:
-    - extract:
+    - extract: # lowercase key required by the 1Password Connect provider
         key: ".${CLUSTER_NAME}-vars"
+    - extract:
+        key: "renovate - ${CLUSTER_NAME}"
   target:
     creationPolicy: Owner
     deletionPolicy: Retain
@@ -23,7 +25,8 @@ spec:
         # Core cluster-wide vars
         CLUSTER_NAME: "${CLUSTER_NAME:=biohazard}"
         CONFIG_TZ: '{{ .CONFIG_TZ }}'
-        # Other cluster-wide vars
-        DNS_CF: '{{ .DNS_CF }}'
         # App specific
         APP_DNS_RENOVATE: '{{ .APP_DNS_RENOVATE }}'
+        APP_DNS_RENOVATE_WEBHOOK: '{{ .APP_DNS_RENOVATE_WEBHOOK }}'
+        # Other cluster-wide vars
+        DNS_CF: '{{ .DNS_CF }}'

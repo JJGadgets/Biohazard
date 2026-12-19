@@ -6,14 +6,14 @@ metadata:
   name: renovate-webhook
   namespace: renovate
   annotations:
-    external-dns.alpha.kubernetes.io/target: "${DNS_CF:=cf}" # cloudflared proxy target, same as the gotosocial route
+    external-dns.alpha.kubernetes.io/target: "${DNS_CF}" # cloudflared proxy target
     external-dns.alpha.kubernetes.io/cloudflare-proxied: "true"
 spec:
-  hostnames: ["${APP_DNS_RENOVATE:=renovate}"] # the 1P value must be an FQDN under jjgadgets.tech
+  hostnames: ["${APP_DNS_RENOVATE_WEBHOOK:=renovate-webhook}"] # the webhook host must be a ${DNS_MAIN} subdomain (external listener cert)
   parentRefs:
     - name: envoy-external
       namespace: ingress
-      sectionName: public
+      sectionName: external # no hostname restriction; short/long-domain certs
   rules:
     - matches:
         - path:

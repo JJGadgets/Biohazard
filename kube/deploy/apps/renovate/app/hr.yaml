@@ -27,6 +27,18 @@ spec:
         ingress.home.arpa/host: allow # kubelet probes from the node
     config:
       jobTTLSecondsAfterFinished: 86400 # the chart default -1 keeps finished jobs forever
+    valkey:
+      enabled: true # bundled valkey stores the cross-run Renovate lookup cache
+      auth:
+        usersExistingSecret: renovate-valkey-auth # es.yaml creates this secret from 1Password
+        aclUsers:
+          default:
+            passwordKey: default # the operator and the valkey init script read this key
+      resources:
+        requests:
+          memory: 256Mi # cache data is small; request equals the limit
+        limits:
+          memory: 256Mi
     policy:
       enabled: true
       allowedHosts:

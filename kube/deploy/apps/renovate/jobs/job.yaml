@@ -13,14 +13,15 @@ spec:
     - "JJGadgets/*" # the same repository filter as the GHA runner
   provider:
     name: github # the operator sets RENOVATE_PLATFORM=github and the API endpoint
-  image: ghcr.io/renovatebot/renovate:45.28.5@sha256:17338ec30fbcd96e7f3bd49ce8160672a9dd1ddd7b3217dd5efdad3b718d53b4
+  image: ghcr.io/renovatebot/renovate:45.44.0@sha256:6bc7bcac5334357e4d152e90f49ea88e0a06ae93717a800a4a133693f6de7586
   parallelism: 3 # three executor jobs can run at the same time
+  secretRef: renovate-git-author # the operator injects this secret into every job container
   resources:
     requests:
-      cpu: "10m" # user requirement: 10m CPU requests
-      memory: "128Mi"
+      cpu: "10m" # CPU request per owner instruction; no CPU limit
+      memory: "2Gi" # memory request equals the memory limit
     limits:
-      memory: "6000Mi" # user requirement: no CPU limit; memory limit matches the 2023 deployment
+      memory: "2Gi" # request equals limit; see docs/adr/0001 for the sizing basis
   githubAppReference:
     secretName: tinfoild-github-app
     appIdSecretKey: APP_ID
@@ -40,8 +41,6 @@ spec:
   extraEnv:
     - name: LOG_LEVEL
       value: "debug" # same as GHA; the renovate logger reads this env directly
-    - name: RENOVATE_GIT_AUTHOR
-      value: "tinfoild <367320+tinfoild[bot]@users.noreply.github.com>" # same as GHA GIT_AUTHOR
     - name: RENOVATE_INHERIT_CONFIG
       value: "true" # other JJGadgets repos inherit the central config
     - name: RENOVATE_INHERIT_CONFIG_REPO_NAME
@@ -57,4 +56,4 @@ spec:
     - name: RENOVATE_PLATFORM_COMMIT
       value: "enabled" # canonical 45.x value; the old GHA "true" is coerced with a warning
     - name: RENOVATE_REPOSITORY_CACHE
-      value: "enabled" # local cache per run; no cross-run persistence
+      value: "enabled" # local repo cache per run; the cross-run lookup cache comes from valkey
