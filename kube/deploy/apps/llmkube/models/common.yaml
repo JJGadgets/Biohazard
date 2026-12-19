@@ -281,6 +281,15 @@ spec:
     #   displayName: lightonocr-3-4b
     #   inferenceServiceRef:
     #     name: lightonocr-3-4b
+    # The router cannot proxy ASR traffic. It reads every request body as JSON,
+    # so multipart /v1/audio/transcriptions fails with HTTP 400, and it has no
+    # WebSocket handling for /v1/realtime. Serve qwen3-asr-1.7b direct via
+    # ClusterIP (models/qwen3-asr.yaml). Uncomment when upstream adds
+    # multipart/WS passthrough. The name has no dots; the CRD forbids them.
+    # - name: qwen3-asr-1-7b
+    #   displayName: qwen3-asr-1.7b
+    #   inferenceServiceRef:
+    #     name: qwen3-asr-1.7b
     - name: qwen3-embedding-0-6b
       displayName: qwen3-embedding-0.6b
       inferenceServiceRef:
@@ -414,6 +423,16 @@ spec:
     #   route:
     #     backends:
     #       - lightonocr-3-4b
+    #     poolActivation: Wait
+    # Same router limits as the commented qwen3-asr-1-7b backend above.
+    # Uncomment it together with that backend.
+    # - name: qwen3-asr-1-7b
+    #   match:
+    #     models:
+    #       - qwen3-asr-1.7b
+    #   route:
+    #     backends:
+    #       - qwen3-asr-1-7b
     #     poolActivation: Wait
     - name: qwen3-embedding-0-6b-pool
       match:
