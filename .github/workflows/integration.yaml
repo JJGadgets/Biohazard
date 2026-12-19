@@ -86,7 +86,7 @@ jobs:
             ${{ runner.os }}-k8s-ir-
       - name: Build k8s-ir
         run: tests/integration/run.sh build # submodule server binary plus prepared catalog
-      - name: TEMPORARY server config matrix diagnostic # remove in the next commit; collects data only
+      - name: TEMPORARY knob-flip and pod-launch diagnostic # remove in the next commit; collects data only
         run: |
           set -uo pipefail # diagnostics never fail the job
           source tests/integration/lib.sh # lib.sh turns -e back on; guard every command below
@@ -94,11 +94,6 @@ jobs:
           mkdir -p "$WORK_DIR/diag" # manifest dir
           ensure_catalog # idempotent; the build step already prepared it
           k() { kubectl --kubeconfig "$KUBECONFIG_FILE" "$@"; } # per-config kubectl helper
-          echo "== catalog image keys"
-          yq eval 'keys | .[]' "$CATALOG_DIR/catalog.json" 2>/dev/null || python3 -c 'import json,sys; [print(k) for k in sorted(json.load(open(sys.argv[1])))]' "$CATALOG_DIR/catalog.json" # dump once
-          # cfg-E uses the first catalog key that is not the canary busybox
-          alt_image="$(yq eval '[keys | .[] | select(. != "registry.k8s.io/e2e-test-images/busybox:1.37.0-1")] | .[0]' "$CATALOG_DIR/catalog.json" 2>/dev/null || true)"
-          echo "cfg-E image: ${alt_image:-NONE}"
           # run_config LABEL NETWORK WITH_IMAGE VARIANT: one full server lifecycle
           run_config() {
             local label="$1" network="$2" images="$3" variant="$4" # config arguments
@@ -110,7 +105,7 @@ jobs:
             cm_rc=0 # sanity ConfigMap proves the server works
             k create --validate=false -f "$WORK_DIR/diag/sanity-cm.yaml" >"$WORK_DIR/diag/$label.sanity" 2>&1 || cm_rc=$?
             echo "sanity_configmap_rc=$cm_rc $(head -1 "$WORK_DIR/diag/$label.sanity" 2>/dev/null || true)"
-            rc=0 # the Deployment variant under test
+            rc=0 # the object under test
             k create --validate=false -f "$variant" >"$WORK_DIR/diag/$label.deploy" 2>&1 || rc=$?
             if ((rc == 0)); then outcome=created
             elif grep -q 'InternalError' "$WORK_DIR/diag/$label.deploy"; then outcome=500
@@ -122,6 +117,14 @@ jobs:
             tail -10 "$LOG_DIR/k8s-ir-$network.log" 2>/dev/null || true
             server_stop # stop before the next config starts
           }
+          echo "== apparmor userns knob"
+          knob_before="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo unreadable)" # current value
+          echo "knob_before=$knob_before"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true # try the flip
+          knob_after="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo unreadable)" # new value
+          echo "knob_after=$knob_after"
+          rc=0; timeout 5 unshare -Urn true || rc=$?; userns_net_rc_after_flip=$rc; echo "userns_net_rc_after_flip=$rc"
+          rc=0; timeout 5 unshare -U true || rc=$?; echo "userns_rc_after_flip=$rc"
           # Setup manifests, one file each; no stdin creates anywhere
           cat >"$WORK_DIR/diag/cm-namespace.yaml" <<'NS'
           apiVersion: v1
@@ -138,7 +141,7 @@ jobs:
           data:
             hello: world
           SC
-          # D1: minimal Deployment, no command
+          # d1: minimal Deployment, no command (the cfg-N payload)
           cat >"$WORK_DIR/diag/d1.yaml" <<'D1'
           apiVersion: apps/v1
           kind: Deployment
@@ -159,69 +162,48 @@ jobs:
                   - name: http
                     image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
           D1
-          # D2: D1 plus the canary command
-          cat >"$WORK_DIR/diag/d2.yaml" <<'D2'
-          apiVersion: apps/v1
-          kind: Deployment
+          # g-pod: bare Pod, no command (cfg-G)
+          cat >"$WORK_DIR/diag/g-pod.yaml" <<'GP'
+          apiVersion: v1
+          kind: Pod
           metadata:
-            name: d2
+            name: g-pod
             namespace: canary
           spec:
-            replicas: 1
-            selector:
-              matchLabels:
-                app: d2
-            template:
-              metadata:
-                labels:
-                  app: d2
-              spec:
-                containers:
-                  - name: http
-                    image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
-                    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
-          D2
-          # cfg-A: isolated, no catalog, D1 (run 2 proved this server starts)
-          ( run_config cfg-A isolated 0 "$WORK_DIR/diag/d1.yaml" ) || true
-          # cfg-B: rootless (auto-sudo), no catalog, D1
-          ( run_config cfg-B rootless 0 "$WORK_DIR/diag/d1.yaml" ) || true
-          # cfg-C: rootless (auto-sudo), catalog, D1
-          ( run_config cfg-C rootless 1 "$WORK_DIR/diag/d1.yaml" ) || true
-          # cfg-D: rootless (auto-sudo), catalog, D2 (command)
-          ( run_config cfg-D rootless 1 "$WORK_DIR/diag/d2.yaml" ) || true
-          # cfg-E: rootless (auto-sudo), catalog, D1 with a different catalog image
-          if [[ -n "$alt_image" ]]; then
-            cat >"$WORK_DIR/diag/de.yaml" <<EOF
-          apiVersion: apps/v1
-          kind: Deployment
+            restartPolicy: Never
+            containers:
+              - name: http
+                image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
+          GP
+          # h-pod: bare Pod WITH command (cfg-H)
+          cat >"$WORK_DIR/diag/h-pod.yaml" <<'HP'
+          apiVersion: v1
+          kind: Pod
           metadata:
-            name: de
+            name: h-pod
             namespace: canary
           spec:
-            replicas: 1
-            selector:
-              matchLabels:
-                app: de
-            template:
-              metadata:
-                labels:
-                  app: de
-              spec:
-                containers:
-                  - name: http
-                    image: $alt_image
-          EOF
-            ( run_config cfg-E rootless 1 "$WORK_DIR/diag/de.yaml" ) || true
+            restartPolicy: Never
+            containers:
+              - name: http
+                image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
+                command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+          HP
+          # cfg-N: the author's config on the runner; only possible after a successful knob flip
+          if ((userns_net_rc_after_flip == 0)); then
+            export K8S_IR_SUDO=0 # force the non-sudo path; knob flip unblocked userns+netns
+            ( run_config cfg-N rootless 1 "$WORK_DIR/diag/d1.yaml" ) || true
+            unset K8S_IR_SUDO # no leak past cfg-N
           else
-            echo "config=cfg-E outcome=skipped_no_alt_image" >"$WORK_DIR/diag/cfg-E.result"
+            echo "KNOB FLIP FAILED; cfg-N (non-root rootless+catalog) skipped"
+            echo "config=cfg-N outcome=skipped_knob_flip_failed" >"$WORK_DIR/diag/cfg-N.result"
           fi
-          # cfg-F: identical to cfg-C, but the server env matches upstream cluster.py parity
-          f_home="$(mktemp -d)" # fresh HOME like TEST_TMPDIR
-          echo "== cfg-F server env parity: HOME=$f_home NO_PROXY=127.0.0.1,localhost"
-          export K8S_IR_SERVER_ENV="HOME=$f_home NO_PROXY=127.0.0.1,localhost" # cfg-F only
-          ( run_config cfg-F rootless 1 "$WORK_DIR/diag/d1.yaml" ) || true
-          unset K8S_IR_SERVER_ENV # no leak past cfg-F
-          echo "== config matrix summary"
+          # cfg-G: rootless+sudo+catalog, bare Pod without command
+          ( run_config cfg-G rootless 1 "$WORK_DIR/diag/g-pod.yaml" ) || true
+          # cfg-H: rootless+sudo+catalog, bare Pod WITH command
+          ( run_config cfg-H rootless 1 "$WORK_DIR/diag/h-pod.yaml" ) || true
+          echo "== diagnostic summary"
+          echo "knob_before=$knob_before knob_after=$knob_after userns_net_rc_after_flip=$userns_net_rc_after_flip"
           cat "$WORK_DIR/diag"/cfg-*.result 2>/dev/null || echo "no results"
       - name: Run integration tests
         run: tests/integration/run.sh # stretch tests skip when their capability env is unset
