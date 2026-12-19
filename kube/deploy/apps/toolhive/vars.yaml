@@ -59,6 +59,8 @@ spec:
         key: "authentik vars - ${CLUSTER_NAME}"
     - extract:
         key: "ToolHive - ${CLUSTER_NAME}"
+    - extract:
+        key: "radicale - ${CLUSTER_NAME}"
   target:
     creationPolicy: Owner
     deletionPolicy: Retain
@@ -71,6 +73,7 @@ spec:
         CONFIG_TZ: '{{ .CONFIG_TZ }}'
         # App specific
         APP_DNS_TOOLHIVE: '{{ .APP_DNS_TOOLHIVE }}'
+        APP_DNS_RADICALE: '{{  .APP_DNS_RADICALE }}'
         # APP_UID_TOOLHIVE: '{{ .APP_UID_TOOLHIVE }}'
         # APP_IP_TOOLHIVE: '{{ .APP_IP_TOOLHIVE }}' # only for LoadBalancer service IP
         # # authentik hostAliases (delete if authentik OIDC not used)
