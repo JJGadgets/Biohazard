@@ -31,20 +31,14 @@ spec:
           restartPolicy: "OnFailure"
           securityContext:
             runAsNonRoot: true
-            runAsUser: 65534
-            runAsGroup: 65534
+            runAsUser: 1000 # Matches the image's backup user.
+            runAsGroup: 1000
             seccompProfile:
               type: "RuntimeDefault"
           containers:
             - name: backup
-              image: ghcr.io/jjgadgets/pg-backup:1.0.0 # TODO(owner): pin the digest after the first image build.
+              image: ghcr.io/jjgadgets/pg-dump-s3:rolling@sha256:2654210f7066720da9861792402e573e282cf08fef053af4e2b8f724d3b9ffc6 # The image entrypoint runs the pg_dumpall -> age -> rclone pipeline; the digest pin is immutable, the rolling tag moves.
               imagePullPolicy: "IfNotPresent"
-              command:
-                - /bin/sh
-                - -ec
-                - |
-                  set -o pipefail
-                  pg_dumpall --no-password --clean --if-exists | age --recipient "$AGE_RECIPIENT" | rclone rcat "crypt:pg-${PG_APP_NAME}/$(date -u +%Y%m%dT%H%M%SZ).sql.age"
               envFrom:
                 - secretRef:
                     name: pg-${PG_APP_NAME}-backup # Age recipient + rclone config, synced from 1Password.
@@ -63,6 +57,10 @@ spec:
                     secretKeyRef:
                       name: pg-${PG_APP_NAME}-superuser
                       key: password
+                - name: PG_APP_NAME
+                  value: "${PG_APP_NAME}" # The image expands this env into the crypt object path at runtime.
+                - name: DUMPALL
+                  value: "true" # Selects the image's pg_dumpall branch; the default branch dumps one database.
                 - name: AGE_PQC_REQUIRED
                   value: "YES" # age refuses any recipient that is not post-quantum.
                 - name: HOME
