@@ -211,6 +211,12 @@ is a future decision, not part of this deployment.
   label lands; verify the pods carry the label after the roll.
 - Rotating paca-secrets rolls the workloads through the cluster Reloader default
   (autoReloadAll=true); no per-app Reloader annotations are needed.
+- TRUSTED_PROXY_HOPS is now 1, so only envoy-internal appends X-Forwarded-For.
+  A pod that reaches paca-api:8080 directly (paca-sandbox can, per the netpol)
+  can send its own single XFF entry and be believed; rate-limit buckets and
+  audit-log IPs are spoofable over that path. The weakness is pre-existing
+  (hops=2 needed two entries), the threat surface is internal-only, and strong
+  ADMIN_PASSWORD plus short JWT TTLs bound it.
 
 ## Validation after deployment
 

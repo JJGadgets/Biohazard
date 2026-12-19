@@ -10,6 +10,8 @@ spec:
     - group: ""
       kind: HTTPRoute
       namespace: paca
+      name: paca # pin the source: only HTTPRoute paca may use this grant
   to:
     - group: ""
       kind: Service
+      name: rook-ceph-rgw-${CLUSTER_NAME} # pin the target: the RGW Service; ingress.yaml here uses the same name

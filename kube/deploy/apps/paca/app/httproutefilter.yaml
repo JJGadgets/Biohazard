@@ -15,5 +15,5 @@ spec:
     path:
       type: ReplaceRegexMatch # the v1.9.3 extension only supports ReplaceRegexMatch for path; ReplacePrefixMatch lives in the core URLRewrite filter
       replaceRegexMatch:
-        pattern: "^/storage"
-        substitution: "/" # strips the /storage prefix (the pattern above is MinLength 1)
+        pattern: '^/storage\/*'
+        substitution: "/" # strips /storage and the slashes after it; the pattern must consume them or RGW gets //paca and SigV4 fails
