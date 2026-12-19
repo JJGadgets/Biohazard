@@ -9,7 +9,7 @@ trap test_cleanup EXIT # dump state on failure, then stop the server
 need kubectl # the mock API is exercised through kubectl
 ensure_build # the server binary must exist
 
-server_start isolated 0 # isolated mode needs no images; Pods stay Pending by design
+server_start isolated # isolated mode; the catalog is still required (command/args 422 rule)
 
 [[ "$(k get --raw=/readyz)" == "ok" ]] || die "readyz did not answer ok" # health endpoint answers ok
 k get node local # the single node is named local

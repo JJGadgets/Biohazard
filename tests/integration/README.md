@@ -34,7 +34,7 @@ Run all: `task integration:test` or `tests/integration/run.sh`. Run one: `task i
 **CiliumNetworkPolicy handling:** k8s-ir refuses `cilium.io/v2` writes with 403 unless the server runs in eBPF mode. The profile keeps the netpol pair as the eBPF fixture, but tests 02–04 filter `cilium.io/v2` documents out of the rendered stream before apply (the filter asserts it drops exactly the two CNPs and nothing else), and test 06 seeds its git repo without `netpol.yaml`. Test 01 still asserts the pair in the render, and test 05 applies the full render in eBPF mode.
 
 - `01-profile-render` — `kustomize build kube/clusters/integration/flux` succeeds; yq assertions on expected kinds, namespaces and values (including the netpol pair). No cluster needed.
-- `02-api-smoke` — fresh cluster in `isolated` mode; `/readyz`; node `local` exists; apply the profile (without `cilium.io/v2` documents) with `--validate=false`; namespaces and the vars ConfigMap exist. Pods stay Pending because no images are attached.
+- `02-api-smoke` — fresh cluster in `isolated` mode; `/readyz`; node `local` exists; apply the profile (without `cilium.io/v2` documents) with `--validate=false`; namespaces and the vars ConfigMap exist. The catalog is attached because k8s-ir rejects container command/args with 422 without it; readiness assertions live in test 03.
 - `03-canary-ready` — `rootless` mode with the catalog; apply without `cilium.io/v2`; the canary Deployment reaches the Ready condition (checked separately from the Running phase); `replicas=1`.
 - `04-service-routing` — the Service ClusterIP routes to the canary through the in-process proxy (a client pod fetches the canary page); negative check: a non-matching selector has no endpoints. Apply without `cilium.io/v2`.
 - `05-netpol-deny` — **guarded stretch test.** Applies the profile's label-based CiliumNetworkPolicy pair and checks a labeled client succeeds while an unlabeled client is denied. Requires eBPF mode: set `K8S_IR_HAVE_EBPF_VM=1` and `K8S_IR_CGROUP` to an empty cgroup v2 subtree on a dedicated privileged VM. Skips cleanly otherwise. This is a minimal pair only — upstream `tests/cilium` guards the full Biohazard netpol matrix in QEMU/eBPF mode and is not duplicated here.
@@ -49,7 +49,7 @@ Note: test 06 serves the seeded repo over loopback HTTP using `git http-backend`
 - Nix: the nixpkgs channel revision available on the runner/VM (`nixos-25.05` in the workflow); Renovate can track it later.
 - kubectl: the harness uses whatever kubectl is on PATH — the repo's mise pin (1.35.4) locally, or kubectl v1.34.1 (sha256 `7721f265e18709862655affba5343e85e1980639395d5754473dafaadcaa69e3`, the upstream pin) in GHA. This skew vs upstream's tested client is documented; revisit in a follow-up ADR if it causes behavior differences.
 - Flux CLI v2.10.2 (sha256 `bb8d4e122bbd22224ecbbd519e0ef65d74e2468410f4293ad56926d1db769544`) and the four controller binary layers (digests in `tests/integration/tests/06-flux-reconcile.sh`, matching the submodule `MODULE.bazel`) for the guarded reconcile test.
-- Canary images: referenced by exact k8s-ir catalog names (`e2e-test-images/busybox:1.37.0-1`); upstream digest-pins them.
+- Canary images: referenced by exact k8s-ir catalog names (`registry.k8s.io/e2e-test-images/busybox:1.37.0-1`); upstream digest-pins them.
 
 ## Security posture
 

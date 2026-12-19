@@ -71,9 +71,10 @@ ensure_catalog() {
   [[ -f "$CATALOG_DIR/catalog.json" ]] || die "catalog preparation failed" # verify the artifact
 }
 
-# Start a fresh server; arg 1 is the network mode, arg 2 enables the catalog.
+# Start a fresh server; arg 1 is the network mode, arg 2 enables the catalog (default on).
+# The catalog is network-mode-independent and required for any container command/args.
 server_start() {
-  local network="$1" with_images="${2:-0}" # mode and catalog flag
+  local network="$1" with_images="${2:-1}" # mode and catalog flag
   [[ -x "$SERVER_BIN" ]] || die "server binary not found; run: task integration:build" # fail with guidance
   mkdir -p "$LOG_DIR" "$DUMP_DIR" # log and dump dirs
   local log_file="$LOG_DIR/k8s-ir-$network.log" # per-mode server log

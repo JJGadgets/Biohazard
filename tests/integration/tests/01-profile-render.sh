@@ -35,7 +35,7 @@ assert_yq 'select(.kind == "ConfigMap" and .metadata.name == "integration-vars")
 
 # Canary Deployment: one replica, catalog image, both probe kinds present.
 assert_yq 'select(.kind == "Deployment" and .metadata.name == "canary") | .spec.replicas' "1" "canary replicas"
-assert_yq 'select(.kind == "Deployment" and .metadata.name == "canary") | .spec.template.spec.containers[0].image' "e2e-test-images/busybox:1.37.0-1" "canary image"
+assert_yq 'select(.kind == "Deployment" and .metadata.name == "canary") | .spec.template.spec.containers[0].image' "registry.k8s.io/e2e-test-images/busybox:1.37.0-1" "canary image"
 assert_yq 'select(.kind == "Deployment" and .metadata.name == "canary") | .spec.template.spec.containers[0].readinessProbe.httpGet.port' "8080" "readiness probe port"
 assert_yq 'select(.kind == "Deployment" and .metadata.name == "canary") | .spec.template.spec.containers[0].livenessProbe.tcpSocket.port' "8080" "liveness probe port"
 

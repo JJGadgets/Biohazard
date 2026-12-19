@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
         - name: http
-          image: e2e-test-images/busybox:1.37.0-1 # exact k8s-ir catalog name; do not point at a registry
+          image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1 # exact k8s-ir catalog name; oci.bzl prefixes the registry
           command: ["httpd", "-f", "-p", "8080", "-h", "/www"] # busybox httpd serves the ConfigMap
           ports:
             - containerPort: 8080 # integer port; k8s-ir probes resolve numeric ports

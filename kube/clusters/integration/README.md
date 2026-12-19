@@ -10,7 +10,7 @@ Apply with `kustomize build kube/clusters/integration/flux | kubectl apply --val
 
 - `flux/kustomization.yaml` — master list of integration-only resources. NO `flux-repo.yaml`: nothing polls GitHub.
 - `config/` — plain ConfigMap vars (`CLUSTER_NAME=integration`) in the `integration-system` Namespace. No ExternalSecrets, no 1Password, no sops.
-- `apps/canary/` — canary app: Namespace, Deployment (k8s-ir catalog image `e2e-test-images/busybox:1.37.0-1`, 1 replica, busybox httpd on 8080, readiness + liveness probes), Service, ConfigMap page, and one simple label-based CiliumNetworkPolicy pair.
+- `apps/canary/` — canary app: Namespace, Deployment (k8s-ir catalog image `registry.k8s.io/e2e-test-images/busybox:1.37.0-1`, 1 replica, busybox httpd on 8080, readiness + liveness probes), Service, ConfigMap page, and one simple label-based CiliumNetworkPolicy pair.
 
 ## k8s-ir limits this profile works around
 

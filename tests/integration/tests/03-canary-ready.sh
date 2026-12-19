@@ -21,7 +21,7 @@ replicas="$(k -n canary get deployment canary -o jsonpath='{.spec.replicas}')" #
 [[ "$replicas" == "1" ]] || die "replicas: got [$replicas] want [1]" # single replica
 
 image="$(k -n canary get deployment canary -o jsonpath='{.spec.template.spec.containers[0].image}')" # image reference
-[[ "$image" == "e2e-test-images/busybox:1.37.0-1" ]] || die "image: got [$image]" # catalog name check
+[[ "$image" == "registry.k8s.io/e2e-test-images/busybox:1.37.0-1" ]] || die "image: got [$image]" # catalog name check
 
 phase="$(k -n canary get pods -l app=canary -o jsonpath='{.items[0].status.phase}')" # Running phase
 [[ "$phase" == "Running" ]] || die "pod phase: got [$phase] want [Running]" # phase check
