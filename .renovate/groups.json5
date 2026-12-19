@@ -72,7 +72,7 @@
     {
       "description": "Cilium Group",
       "groupName": "Cilium",
-      "matchPackageNames": ["**cilium**"],
+      "matchPackageNames": ["**cilium**", "cilium/**"], // cilium chart + cilium-cli (mise)
       "versioning": "semver",
       "automerge": false,
       "sourceUrl": "https://github.com/cilium/cilium",
@@ -81,7 +81,7 @@
     {
       "description": "Flux Group",
       "groupName": "Flux",
-      "matchPackageNames": ["**fluxcd**", "**flux2**", "!**miniflux**"],
+      "matchPackageNames": ["**/fluxcd/**"], // flux-manifests (cluster) + flux2 (mise)
       "versioning": "semver",
       "automerge": false,
       "separateMinorPatch": true,
@@ -137,7 +137,7 @@
     {
       "description": "Kubernetes Group",
       "groupName": "Kubernetes",
-      "matchPackageNames": ["**kubelet", "**kubectl", "**kube-apiserver"],
+      "matchPackageNames": ["**kubelet", "**/kubectl", "**kube-apiserver"], // kubectl image (cluster) + kubectl (mise)
       "versioning": "semver",
       "automerge": false
     },
