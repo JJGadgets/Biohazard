@@ -18,7 +18,7 @@ spec:
     reloader:
       reloadStrategy: "annotations"
       autoReloadAll: true
-      ignoreNamespaces: "tailscale,rook-ceph,kube-system,monitoring,kubevirt,system-upgrade-controller,pg,cnpg,crunchy-pgo"
+      ignoreNamespaces: "tailscale,rook-ceph,kube-system,monitoring,kubevirt,system-upgrade-controller,pg,cnpg,crunchy-pgo,system-upgrade" # Talos generates tuppr's talosconfig Secret; a roll mid-upgrade is unsafe
       readOnlyRootFileSystem: true
       enableHA: true
       deployment:

@@ -1,0 +1,39 @@
+---
+# yaml-language-server: $schema=https://flux.jank.ing/helmrelease/v2/github/home-operations/tuppr/main/charts/tuppr
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app tuppr
+  namespace: &ns system-upgrade
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: *app
+    namespace: *ns
+  values:
+    replicaCount: 1 # leader election makes extra replicas redundant
+    podLabels:
+      egress.home.arpa/apiserver: allow # controller talks to the Kubernetes API
+      egress.home.arpa/talos: allow # controller talks to the Talos API on every node
+      prom.home.arpa/kps: allow # VMAgent scrapes the metrics port
+      ingress.home.arpa/apiserver: allow # kube-apiserver calls the webhook on port 9443
+    controller:
+      jobPodLabels: # labels on upgrade Job pods; both Job types share them
+        egress.home.arpa/talos: allow
+        egress.home.arpa/apiserver: allow
+    rbac:
+      healthCheckRules: # chart default reads all resources; this reads Ceph only
+        - apiGroups: ["ceph.rook.io"]
+          resources: ["cephclusters"]
+          verbs: ["get", "list", "watch"]
+    monitoring:
+      serviceMonitor:
+        enabled: true
+      prometheusRule:
+        enabled: true
+      dashboards:
+        enabled: true
+        grafanaOperator:
+          enabled: false # no grafana-operator here; use the Grafana sidecar
+        annotations:
+          grafana_folder: "System" # Grafana sidecar folder for the dashboard

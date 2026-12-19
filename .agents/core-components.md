@@ -34,6 +34,7 @@
 | `hardware/node-feature-discovery` | Labels nodes with hardware capabilities (GPU model, baremetal, etc.) |
 | `hardware/intel-device-plugins` | Intel GPU / QAT device plugins |
 | `hardware/nvidia` | NVIDIA GPU support (for LLM workloads) |
+| `tuppr` | Automated, health-gated Talos Linux (and optional Kubernetes) node upgrades via TalosUpgrade/KubernetesUpgrade CRs, replacing the manual `task talos:upgrade` flow |
 | `reloader` | Restarts workloads on Secret/ConfigMap changes; runs with `autoReloadAll: true` (app namespaces not ignored), so apps get secret-rotation restarts by default — no per-app annotations (see [app-deployment.md](app-deployment.md), "Secret rotation and Reloader") |
 | `spegel` | P2P container registry cache |
 | `flux-system` | Flux healthchecks and alerting templates |
