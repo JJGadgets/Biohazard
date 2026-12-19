@@ -86,6 +86,259 @@ jobs:
             ${{ runner.os }}-k8s-ir-
       - name: Build k8s-ir
         run: tests/integration/run.sh build # submodule server binary plus prepared catalog
+      - name: TEMPORARY Deployment field bisection diagnostic # remove in the next commit; collects data only
+        run: |
+          set -uo pipefail # diagnostics never fail the job
+          source tests/integration/lib.sh # lib.sh turns -e back on; guard every command below
+          trap 'server_stop 2>/dev/null || true' EXIT # never orphan the sudo server
+          ensure_catalog # idempotent; the build step already prepared it
+          server_start "$(network_for_workload)" 1 # sudo auto-handling included
+          k() { kubectl --kubeconfig "$KUBECONFIG_FILE" "$@"; } # API helper
+          k create namespace canary >/dev/null 2>&1 || true # canary namespace
+          k create --validate=false -f - <<'CM1' >/dev/null 2>&1 || true # page for bisection-0
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: canary-www
+            namespace: canary
+          data:
+            index.html: "<html><body>integration-canary-ok</body></html>"
+          CM1
+          k create --validate=false -f - <<'CM2' >/dev/null 2>&1 || true # page for variant 5
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: bisection-www
+            namespace: canary
+          data:
+            index.html: "<html><body>bisection</body></html>"
+          CM2
+          mkdir -p "$WORK_DIR/diag" # manifest dir
+          # apply_variant NAME FILE: create and classify the HTTP outcome
+          apply_variant() {
+            local name="$1" file="$2" rc=0 outcome # creation attempt
+            rc=0
+            k create --validate=false -f "$file" >"$WORK_DIR/diag/$name.out" 2>&1 || rc=$?
+            if ((rc == 0)); then outcome=created
+            elif grep -q 'InternalError' "$WORK_DIR/diag/$name.out"; then outcome=500
+            elif grep -qE 'Invalid|422' "$WORK_DIR/diag/$name.out"; then outcome=422
+            else outcome="rc=$rc"; fi
+            echo "variant=$name outcome=$outcome" # summary table row
+            head -1 "$WORK_DIR/diag/$name.out" 2>/dev/null || true # first output line
+          }
+          # bisection-0: exact current canary spec, name changed (control; expect 500)
+          cat >"$WORK_DIR/diag/bisection-0.yaml" <<'M0'
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: bisection-0
+            namespace: canary
+            labels:
+              app: canary
+              app.kubernetes.io/part-of: integration
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app: canary
+            template:
+              metadata:
+                labels:
+                  app: canary
+                  app.kubernetes.io/part-of: integration
+              spec:
+                containers:
+                  - name: http
+                    image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
+                    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+                    ports:
+                      - containerPort: 8080
+                    readinessProbe:
+                      httpGet:
+                        path: /
+                        port: 8080
+                      periodSeconds: 1
+                      failureThreshold: 3
+                    livenessProbe:
+                      tcpSocket:
+                        port: 8080
+                      periodSeconds: 5
+                      failureThreshold: 3
+                    volumeMounts:
+                      - name: www
+                        mountPath: /www
+                volumes:
+                  - name: www
+                    configMap:
+                      name: canary-www
+          M0
+          # bisection-1: minimal immich-dragonfly shape (no object labels, ports, probes, volumes, strategy)
+          cat >"$WORK_DIR/diag/bisection-1.yaml" <<'M1'
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: bisection-1
+            namespace: canary
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app: bisection-1
+            template:
+              metadata:
+                labels:
+                  app: bisection-1
+              spec:
+                containers:
+                  - name: http
+                    image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
+                    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+          M1
+          # bisection-2: minimal + object-level metadata labels like the canary
+          cat >"$WORK_DIR/diag/bisection-2.yaml" <<'M2'
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: bisection-2
+            namespace: canary
+            labels:
+              app: bisection-2
+              app.kubernetes.io/part-of: integration
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app: bisection-2
+            template:
+              metadata:
+                labels:
+                  app: bisection-2
+              spec:
+                containers:
+                  - name: http
+                    image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
+                    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+          M2
+          # bisection-3: minimal + container ports
+          cat >"$WORK_DIR/diag/bisection-3.yaml" <<'M3'
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: bisection-3
+            namespace: canary
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app: bisection-3
+            template:
+              metadata:
+                labels:
+                  app: bisection-3
+              spec:
+                containers:
+                  - name: http
+                    image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
+                    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+                    ports:
+                      - containerPort: 8080
+          M3
+          # bisection-4: minimal + the canary readiness/liveness probes
+          cat >"$WORK_DIR/diag/bisection-4.yaml" <<'M4'
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: bisection-4
+            namespace: canary
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app: bisection-4
+            template:
+              metadata:
+                labels:
+                  app: bisection-4
+              spec:
+                containers:
+                  - name: http
+                    image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
+                    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+                    readinessProbe:
+                      httpGet:
+                        path: /
+                        port: 8080
+                      periodSeconds: 1
+                      failureThreshold: 3
+                    livenessProbe:
+                      tcpSocket:
+                        port: 8080
+                      periodSeconds: 5
+                      failureThreshold: 3
+          M4
+          # bisection-5: minimal + configMap volume
+          cat >"$WORK_DIR/diag/bisection-5.yaml" <<'M5'
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: bisection-5
+            namespace: canary
+          spec:
+            replicas: 1
+            selector:
+              matchLabels:
+                app: bisection-5
+            template:
+              metadata:
+                labels:
+                  app: bisection-5
+              spec:
+                containers:
+                  - name: http
+                    image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
+                    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+                    volumeMounts:
+                      - name: www
+                        mountPath: /www
+                volumes:
+                  - name: www
+                    configMap:
+                      name: bisection-www
+          M5
+          # bisection-6: minimal + explicit Recreate strategy (as immich postgres uses)
+          cat >"$WORK_DIR/diag/bisection-6.yaml" <<'M6'
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: bisection-6
+            namespace: canary
+          spec:
+            replicas: 1
+            strategy:
+              type: Recreate
+            selector:
+              matchLabels:
+                app: bisection-6
+            template:
+              metadata:
+                labels:
+                  app: bisection-6
+              spec:
+                containers:
+                  - name: http
+                    image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
+                    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+          M6
+          echo "== bisection summary table"
+          apply_variant bisection-0 "$WORK_DIR/diag/bisection-0.yaml"
+          apply_variant bisection-1 "$WORK_DIR/diag/bisection-1.yaml"
+          apply_variant bisection-2 "$WORK_DIR/diag/bisection-2.yaml"
+          apply_variant bisection-3 "$WORK_DIR/diag/bisection-3.yaml"
+          apply_variant bisection-4 "$WORK_DIR/diag/bisection-4.yaml"
+          apply_variant bisection-5 "$WORK_DIR/diag/bisection-5.yaml"
+          apply_variant bisection-6 "$WORK_DIR/diag/bisection-6.yaml"
+          echo "== server log tail (first 40 lines)"
+          head -40 "$LOG_DIR/k8s-ir-$(network_for_workload).log" 2>/dev/null || true
       - name: Run integration tests
         run: tests/integration/run.sh # stretch tests skip when their capability env is unset
       - name: Upload failure artifacts # logs and API dumps only; no kubeconfig or token material
