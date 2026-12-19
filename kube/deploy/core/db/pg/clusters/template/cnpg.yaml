@@ -28,6 +28,7 @@ spec:
   backup:
     volumeSnapshot:
       className: "${PG_SC:=local-xfs}"
+  enableSuperuserAccess: true # The R2 backup job needs superuser for pg_dumpall globals.
   # superuserSecret:
   #   name: pg-default-superuser
   postgresql:
