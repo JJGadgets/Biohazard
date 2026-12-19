@@ -164,6 +164,85 @@ espeak-ng temporaries. The host-RAM knobs (`MALLOC_ARENA_MAX`,
 keep the footprint small. The server log must show the CUDA provider; a
 `CPUExecutionProvider` line means the GPU path failed.
 
+## Qwen3-ASR realtime transcription
+
+`qwen3-asr-1.7b` is the realtime streaming speech-recognition service, built
+on sglang-omni v0.3.0 (`sgl-project/sglang-omni`). It runs on the shared
+Tesla T4 on `sinon` and serves Qwen3-ASR-1.7B. The serving image is a custom
+digest-pinned build made in the containers repo: it installs sglang-omni at
+commit `178efb5ce091213cf11bd41a21aa1daebbe8876d` (tag `v0.3.0`) into the
+official image's `/opt/sglang` venv at build time, then removes the base
+image's unpinned auto-clone entrypoint. The containers repo built the image
+and pushed it as `ghcr.io/jjgadgets/sglang-omni` tag `0.3.0`. The manifest
+pins the built image at digest
+`sha256:9ce79edacf9c4e54321e4714eccc635d220e608303b1a4b68c6f60c4b58f2da9`.
+Renovate bumps the digest.
+
+The service exposes its surfaces on port 8000. The realtime WebSocket
+`/v1/realtime?intent=transcription` streams transcriptions of mono 16 kHz
+PCM16 audio; `--enable-realtime` mounts it. `POST /v1/audio/transcriptions`
+is the HTTP multipart transcription path and supports `stream=true` SSE.
+`GET /health` serves the probes and `GET /v1/models` lists the model.
+
+Clients reach the service through its ClusterIP, not the ModelRouter. The
+router reads every request body as JSON, so multipart
+`/v1/audio/transcriptions` fails with HTTP 400 before routing, and the
+router has no WebSocket handling for `/v1/realtime`. A commented backend and
+rule block in `models/common.yaml` records the intended wiring for a future
+upstream multipart/WebSocket passthrough. Client pods opt in with the label
+`ai.internal/llmkube=allow`; the `llmkube-models` Cilium policy then allows
+their L4 ingress to the ASR pod on any port, and its `egress: []` fits the
+pre-staged weights. Direct WebSocket clients also need their own narrow
+egress allowance: the opt-in `llmkube-router-proxy-egress` policy only
+allows egress to the router pod.
+
+The Model prefetches `Qwen/Qwen3-ASR-1.7B` at the pinned Hugging Face
+revision `7278e1e70fe206f11671096ffdd38061171dd6e5` into `llmkube-models`.
+The staged set is the two safetensors weight shards, the shard index, and
+the config, tokenizer, and processor files; `README.md` and `.gitattributes`
+are not staged. `fileSha256` pins both shards by their HF LFS oid (content
+SHA256): `model-00001-of-00002.safetensors`
+`a4cd1f1a04d90b757dc7f7dd26254e69a013b19e80efe590a83c6a3bde8608d6` and
+`model-00002-of-00002.safetensors`
+`6e0b9d9e09e2e0238e7ef3cc8a484ab387e91b90f1900bedf88bc92d7929ccfc`. The
+prefetch verifies the hashes, and `modelCache.prefetch: true` holds the
+rollout until staging completes.
+
+The service requests both NVIDIA device-plugin GPUs (`hardware.gpu.count: 2`
+and `resources.gpu: 2`) and sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` and
+`CUDA_VISIBLE_DEVICES=0` so the pod sees only the T4 under this node's
+PCI-order convention. Time-slicing does not partition VRAM, so the server
+caps its own static allocation: `--asr.engine.mem_fraction_static 0.5`
+bounds static VRAM at roughly 8 GB of the 16 GB card, shared with kokoro and
+any embed/rerank slots. `--asr.engine.max_running_requests 1` allows one
+running request at a time. The checkpoint auto-resolves to BF16, and Turing
+SM75 has no native BF16 tensor cores, so `--asr.factory.dtype float16` is
+required. Validate the GPU identity in-container after any device-plugin or
+hardware change.
+
+The pod carries `prom.home.arpa/kps: allow`, so `PodMonitor/llmkube-inference`
+scrapes `/metrics`. The server mounts `/metrics` only when engine metrics
+are enabled, so the manifest passes `--asr.engine.enable_metrics true`. The
+pod runs as `APP_UID_LLMKUBE` with a read-only root filesystem, dropped
+capabilities, RuntimeDefault seccomp, a writable `/tmp` emptyDir for JIT and
+CUDA caches, and a 1Gi memory-backed `/dev/shm` (the generic runtime gets no
+operator-provided shm). `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`
+block any runtime HF access.
+
+Verify at runtime:
+
+1. `nvidia-smi` in the container shows only the Tesla T4.
+2. The server log shows the float16 path and no BF16 errors.
+3. FlashInfer loads its prebuilt providers or JIT-compiles SM75 kernels into
+   `/tmp/flashinfer`; the first start can be slow while the kernels compile,
+   and a JIT failure needs an attention-backend change.
+4. WebSocket smoke test against `/v1/realtime?intent=transcription` with a
+   16 kHz mono PCM16 WAV: expect the `session.update` ack, then
+   `transcription.segment` events, then `transcription.completed`.
+5. Multipart smoke: `curl -F model=qwen3-asr-1.7b -F file=@sample.wav
+   http://qwen3-asr-1.7b.llmkube.svc.cluster.local:8000/v1/audio/transcriptions`.
+6. The `/metrics` target is up in KPS/victoria.
+
 ## Adding another swappable model
 
 Add a `Model` and `InferenceService`, include the service in the

@@ -1,0 +1,160 @@
+---
+apiVersion: inference.llmkube.dev/v1alpha1
+kind: Model
+metadata:
+  name: qwen3-asr-1.7b
+  namespace: llmkube
+spec:
+  source: hf://Qwen/Qwen3-ASR-1.7B@7278e1e70fe206f11671096ffdd38061171dd6e5 # Cookbook-pinned HF revision; full 40-char SHA.
+  files:
+    - chat_template.json # Chat template; kept for parity with the HF tree.
+    - config.json # Model and processor config.
+    - generation_config.json # Generation defaults.
+    - merges.txt # BPE merges for the tokenizer.
+    - model-00001-of-00002.safetensors # Weights shard 1; LFS sha256 pinned below.
+    - model-00002-of-00002.safetensors # Weights shard 2; LFS sha256 pinned below.
+    - model.safetensors.index.json # Shard index the loader needs.
+    - preprocessor_config.json # Audio processor config.
+    - tokenizer_config.json # Tokenizer config.
+    - vocab.json # BPE vocabulary.
+  fileSha256:
+    model-00001-of-00002.safetensors: a4cd1f1a04d90b757dc7f7dd26254e69a013b19e80efe590a83c6a3bde8608d6 # HF LFS oid = content SHA256.
+    model-00002-of-00002.safetensors: 6e0b9d9e09e2e0238e7ef3cc8a484ab387e91b90f1900bedf88bc92d7929ccfc # HF LFS oid = content SHA256.
+  format: safetensors # HF safetensors tree for the generic runtime.
+  hardware:
+    accelerator: cuda # Serve on the Tesla T4 GPU.
+    gpu:
+      enabled: true
+      vendor: nvidia
+      count: 2 # Both NVIDIA slots; CUDA_VISIBLE_DEVICES=0 pins the T4.
+  prefetchNodeSelector:
+    kubernetes.io/hostname: sinon # The model cache PVC is local to sinon.
+  prefetchTolerations:
+    - key: llm.internal
+      operator: Exists
+      effect: NoSchedule # sinon carries this taint.
+  modelCache:
+    claimName: llmkube-models # The shared model cache PVC.
+---
+apiVersion: inference.llmkube.dev/v1alpha1
+kind: InferenceService
+metadata:
+  name: qwen3-asr-1.7b
+  namespace: llmkube
+spec:
+  podLabels:
+    prom.home.arpa/kps: allow # KPS/victoria scrape opt-in, same as the other serving pods.
+  modelRef: qwen3-asr-1.7b
+  runtime: generic # sglang-omni has its own CLI; the typed sglang runtime cannot express it.
+  stageModel: true # Inject LLMKUBE_MODEL_PATH and LLMKUBE_MODEL_DIR.
+  image: ghcr.io/jjgadgets/sglang-omni:0.3.0@sha256:9ce79edacf9c4e54321e4714eccc635d220e608303b1a4b68c6f60c4b58f2da9 # Pinned sglang-omni v0.3.0 build; Renovate bumps the digest.
+  replicas: 1
+  nodeSelector:
+    kubernetes.io/hostname: sinon # The model cache PVC is local to sinon.
+  tolerations:
+    - key: llm.internal
+      operator: Exists
+      effect: NoSchedule # sinon carries this taint.
+  containerPort: 8000 # The sgl-omni default bind port.
+  endpoint:
+    port: 8000 # The generated Service port and target port.
+    path: /v1/realtime # The realtime WebSocket path; HTTP transcription shares the port.
+    type: ClusterIP # Cluster-internal only; the router cannot proxy ASR traffic.
+  modelCache:
+    claimName: llmkube-models # The shared model cache PVC.
+    prefetch: true # Hold the rollout until the model is staged.
+  command:
+    - /opt/nvidia/nvidia_entrypoint.sh # Keep the base GPU-init chain; it execs args.
+  args:
+    - /opt/sglang/bin/sgl-omni
+    - serve
+    - --model-path
+    - "$(LLMKUBE_MODEL_DIR)" # The operator-injected staged dir; Kubernetes expands it in args.
+    - --model-name
+    - qwen3-asr-1.7b
+    - --enable-realtime # Mount the /v1/realtime WebSocket.
+    - --host
+    - 0.0.0.0
+    - --port
+    - "8000"
+    - --asr.factory.dtype
+    - float16 # Turing SM75 has no native BF16.
+    - --asr.engine.mem_fraction_static
+    - "0.5" # Bound static VRAM on the shared 16 GB T4.
+    - --asr.engine.max_running_requests
+    - "1" # One request at a time.
+    - --asr.engine.disable_speculative_decoding
+    - "true" # No DFlash draft fetch; matches validated profiles.
+    - --asr.engine.enable_metrics
+    - "true" # Mount /metrics for the PodMonitor.
+  env:
+    - name: NVIDIA_DRIVER_CAPABILITIES
+      value: compute,utility # The NVIDIA plugin needs compute and utility.
+    - name: CUDA_DEVICE_ORDER
+      value: PCI_BUS_ID # Repo GPU-order convention.
+    - name: CUDA_VISIBLE_DEVICES
+      value: "0" # Expose only the T4, the first PCI device.
+    - name: CUDA_CACHE_PATH
+      value: /tmp/.nv # The CUDA kernel cache lives under writable /tmp.
+    - name: FLASHINFER_WORKSPACE_BASE
+      value: /tmp/flashinfer # The image default /root is not writable.
+    - name: TRITON_CACHE_DIR
+      value: /tmp/triton # The Triton kernel cache lives under writable /tmp.
+    - name: TORCHINDUCTOR_CACHE_DIR
+      value: /tmp/inductor # The Inductor cache lives under writable /tmp.
+    - name: HOME
+      value: /tmp # The root filesystem is read-only.
+    - name: XDG_CACHE_HOME
+      value: /tmp # The root filesystem is read-only.
+    - name: TMPDIR
+      value: /tmp # Scratch for temporaries.
+    - name: HF_HUB_OFFLINE
+      value: "1" # The weights are pre-staged; no HF egress.
+    - name: TRANSFORMERS_OFFLINE
+      value: "1" # The weights are pre-staged; no HF egress.
+    - name: TZ
+      value: Asia/Singapore # Repo convention.
+  probeOverrides:
+    startup:
+      httpGet: {path: /health, port: 8000} # The listener binds after model load.
+      periodSeconds: 10
+      failureThreshold: 180 # Allow 30 min for model load and FlashInfer JIT.
+    readiness:
+      httpGet: {path: /health, port: 8000}
+      periodSeconds: 10
+    liveness:
+      httpGet: {path: /health, port: 8000}
+      periodSeconds: 30
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: ${APP_UID_LLMKUBE:=65536}
+    runAsGroup: ${APP_UID_LLMKUBE:=65536}
+    fsGroup: ${APP_UID_LLMKUBE:=65536}
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile: {type: RuntimeDefault}
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: ${APP_UID_LLMKUBE:=65536}
+    runAsGroup: ${APP_UID_LLMKUBE:=65536}
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+    seccompProfile: {type: RuntimeDefault}
+  resources:
+    gpu: 2 # Both NVIDIA slots; CUDA_VISIBLE_DEVICES=0 selects the T4.
+    cpu: "1" # Audio preprocessing is CPU work.
+    memory: 1Gi # Host RAM for the serving runtime.
+    memoryLimit: 4Gi # Cap; tmpfs /dev/shm usage counts against it.
+  extraVolumes:
+    - name: tmp
+      emptyDir: {} # Writable scratch for JIT and CUDA caches.
+    - name: shm
+      emptyDir:
+        medium: Memory
+        sizeLimit: 1Gi # Engine shared memory; the generic runtime gets none.
+  extraVolumeMounts:
+    - name: tmp
+      mountPath: /tmp
+    - name: shm
+      mountPath: /dev/shm
