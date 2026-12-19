@@ -1,0 +1,73 @@
+---
+# Integration tests against the k8s-ir mock Kubernetes API (ADR-0007)
+version: "3"
+
+vars:
+  # K8S_IR_SHA pins the k8s-ir submodule; lib.sh asserts the checkout matches.
+  K8S_IR_SHA: "90e898c51af012d6fd87b6791bc58edf959debe0" # k8s-ir commit; the repo has no releases
+  # K8S_IR_WORK is the gitignored scratch dir for builds, catalog, logs and dumps.
+  K8S_IR_WORK: "{{.ROOT_DIR}}/.local/k8s-ir-work"
+
+tasks:
+  build:
+    desc: Fetch the pinned submodule, build the k8s-ir server, prepare the image catalog.
+    preconditions:
+      - sh: command -v bazel
+        msg: Bazel is required; install it and Nix outside mise (see tests/integration/README.md).
+      - sh: command -v nix-instantiate
+        msg: Nix with <nixpkgs> is required for the k8s-ir build (see tests/integration/README.md).
+    env:
+      K8S_IR_SHA: "{{.K8S_IR_SHA}}"
+      K8S_IR_WORK: "{{.K8S_IR_WORK}}"
+    cmds:
+      - git submodule update --init tests/integration/k8s-ir # submodule at the pinned SHA
+      - tests/integration/run.sh build # build artifacts only
+
+  test:
+    desc: Run integration tests; T=<test> runs one test, NETWORK overrides the workload server mode (default rootless).
+    vars:
+      T: "{{.T | default \"\"}}" # single test name, empty runs all
+      # NETWORK sets K8S_IR_NETWORK for tests 03/04/06; test 02 stays isolated, test 05 stays ebpf.
+      NETWORK: "{{.NETWORK | default \"rootless\"}}" # rootless default; ebpf override for VM runs
+    env:
+      K8S_IR_SHA: "{{.K8S_IR_SHA}}"
+      K8S_IR_WORK: "{{.K8S_IR_WORK}}"
+      K8S_IR_NETWORK: "{{.NETWORK}}"
+      T: "{{.T}}"
+    cmds:
+      - tests/integration/run.sh # run.sh traps handle server teardown
+
+  shell:
+    desc: Start a loopback-only k8s-ir server and open a shell with the kubectl env.
+    vars:
+      NETWORK: "{{.NETWORK | default \"rootless\"}}" # rootless default; ebpf override for VM runs
+    env:
+      K8S_IR_SHA: "{{.K8S_IR_SHA}}"
+      K8S_IR_WORK: "{{.K8S_IR_WORK}}"
+      K8S_IR_NETWORK: "{{.NETWORK}}"
+    cmds:
+      - tests/integration/run.sh shell # interactive shell; Ctrl-D tears the server down
+
+  pin:
+    desc: Manually bump the pinned k8s-ir SHA; review, rebuild and commit by hand.
+    vars:
+      SHA: '{{ or .SHA (fail "Missing SHA variable: task integration:pin SHA=<40-char-sha>") }}'
+    preconditions:
+      - sh: 'printf "%s" "{{.SHA}}" | grep -qE "^[0-9a-f]{40}$"'
+        msg: SHA must be a 40-character lowercase hex commit.
+    cmds:
+      - git -C tests/integration/k8s-ir fetch --quiet origin {{.SHA}} # fetch the new pin
+      - git -C tests/integration/k8s-ir checkout --quiet {{.SHA}} # detach at the new pin
+      - |- # update the harness default pin
+        perl -pi -e 's/K8S_IR_SHA:-[0-9a-f]{40}/K8S_IR_SHA:-{{.SHA}}/' tests/integration/lib.sh
+      - |- # update this file's pin constant
+        perl -pi -e 's/(K8S_IR_SHA: ")[0-9a-f]{40}/$1{{.SHA}}/' .taskfiles/integration/Taskfile.dist.yaml
+      - |- # update the workflow env pin
+        perl -pi -e 's/(K8S_IR_SHA: )[0-9a-f]{40}/$1{{.SHA}}/' .github/workflows/integration.yaml
+      - git submodule status tests/integration/k8s-ir # confirm the checkout
+      - 'echo "Review the diff, run task integration:build and task integration:test, then commit manually."' # no push
+
+  clean:
+    desc: Remove the gitignored integration work dir (catalog, logs, dumps).
+    cmds:
+      - rm -rf {{.K8S_IR_WORK}} # safe; everything regenerates

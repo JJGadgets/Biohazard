@@ -1,0 +1,13 @@
+---
+# Negative control: no pods match this selector
+apiVersion: v1
+kind: Service
+metadata:
+  name: canary-negative
+  namespace: canary
+spec:
+  selector:
+    app: does-not-exist # matches nothing
+  ports:
+    - port: 80
+      targetPort: 8080
