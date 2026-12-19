@@ -97,6 +97,10 @@ decision record.
 5. **Pre-merge checks**: anonymous pulls of the ghcr.io/paca-ai images must
    work. The app-data bucket is now in-cluster (rustfs), so no RGW bucket is
    needed for it; the CNPG pg-paca bucket is still used for database backups.
+6. **Sandbox egress residual check**: confirm the 1Password-resolved pod and
+   service CIDRs (IP_POD_CIDR_*) and the internal LB CIDR (IP_LB_INTERNAL_CIDR)
+   sit inside RFC1918, because sandbox egress blocks only RFC1918 plus
+   169.254.0.0/16 and 100.64.0.0/10.
 
 ## Runtime SSO registration (after first boot)
 
