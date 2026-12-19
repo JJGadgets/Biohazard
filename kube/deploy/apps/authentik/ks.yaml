@@ -42,6 +42,8 @@ spec:
       namespace: flux-system
     - name: 1-core-secrets-es-k8s
       namespace: flux-system
+    - name: 1-core-secrets-es-1p
+      namespace: flux-system
   postBuild:
     substitute:
       PG_APP_NAME: &app "authentik"
@@ -69,3 +71,13 @@ spec:
       target:
         group: postgres-operator.crunchydata.com
         kind: PostgresCluster
+    - patch: |-
+        apiVersion: postgresql.cnpg.io/v1
+        kind: Cluster
+        metadata:
+          name: not-used
+        spec:
+          enableSuperuserAccess: true # pg_dumpall needs the superuser for the R2 backup job.
+      target:
+        group: postgresql.cnpg.io
+        kind: Cluster

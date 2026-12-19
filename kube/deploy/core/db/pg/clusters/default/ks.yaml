@@ -12,6 +12,7 @@ spec:
     - name: 1-core-db-pg-app
     - name: 1-core-storage-democratic-csi-local-hostpath
     - name: 1-core-secrets-es-k8s
+    - name: 1-core-secrets-es-1p
   postBuild:
     substitute:
       PG_APP_NAME: &app "default"
@@ -60,8 +61,18 @@ spec:
       target:
         group: postgres-operator.crunchydata.com
         kind: PostgresCluster
+    - patch: |-
+        apiVersion: postgresql.cnpg.io/v1
+        kind: Cluster
+        metadata:
+          name: not-used
+        spec:
+          enableSuperuserAccess: true # pg_dumpall needs the superuser for the R2 backup job.
+      target:
+        group: postgresql.cnpg.io
+        kind: Cluster
   healthChecks:
-    - apiVersion: postgres-operator.crunchydata.com/v1beta1
-      kind: PostgresCluster
+    - apiVersion: postgresql.cnpg.io/v1
+      kind: Cluster
       name: pg-default
       namespace: pg
