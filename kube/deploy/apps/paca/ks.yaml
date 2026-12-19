@@ -17,6 +17,8 @@ spec:
     - name: crds
       namespace: flux-system
     - name: paca-db
+    - name: paca-pvc
+    - name: paca-plugins-pvc
   healthChecks:
     - apiVersion: helm.toolkit.fluxcd.io/v2
       kind: HelmRelease
@@ -52,7 +54,7 @@ spec:
       PG_REPLICAS: "3"
       PG_SC: local-xfs
       PG_CONFIG_SIZE: 20Gi
-      PG_APP_CURRENT_VERSION: "ghcr.io/paca-ai/paca-api:0.22.3@sha256:ee03359737469830bf4d51a2ec12c54ff45ce9a070e099730e9ea832f3c7400e" # per-update backup trigger
+      PG_APP_CURRENT_VERSION: "ghcr.io/paca-ai/paca-api:0.23.0@sha256:3bf3e515d545769f690000debd30cd049bc0a1c9a3a09ff558bb68aa9a00f39c" # per-update backup trigger
   patches:
     - patch: |- # PHASE-1: a new cluster cannot recover-bootstrap from an empty bucket; PHASE-2 follow-up removes this patch after the first base backup
         apiVersion: postgresql.cnpg.io/v1
@@ -69,12 +71,98 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
+  name: paca-pvc
+  namespace: &ns paca
+  labels: &l
+    app.kubernetes.io/name: paca
+    pvc.home.arpa/volsync: "true"
+spec:
+  targetNamespace: *ns
+  commonMetadata:
+    labels: *l
+  path: ./kube/deploy/core/storage/volsync/template
+  dependsOn:
+    - name: crds
+      namespace: flux-system
+  postBuild:
+    substitute:
+      PVC: &pvc "paca-data" # rustfs object data; RWO block PVC
+      SIZE: "20Gi"
+      SC: &sc "block"
+      SNAP: *sc
+      ACCESSMODE: &am "ReadWriteOnce"
+      SNAP_ACCESSMODE: *am
+      VS_APP_CURRENT_VERSION: "docker.io/rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c" # per-update backup trigger
+      RUID: &uid "10001" # rustfs image user
+      RGID: *uid
+      RFSG: *uid
+  healthChecks:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      name: *pvc
+      namespace: *ns
+    - apiVersion: volsync.backube/v1alpha1
+      kind: ReplicationSource
+      name: "paca-data-r2-updates-restic"
+      namespace: *ns
+  healthCheckExprs:
+    - apiVersion: volsync.backube/v1alpha1
+      kind: ReplicationSource
+      current: status.latestMoverStatus.result == "Successful"
+      failed: status.latestMoverStatus.result == "Failed"
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: paca-plugins-pvc
+  namespace: &ns paca
+  labels: &l
+    app.kubernetes.io/name: paca
+    pvc.home.arpa/volsync: "true"
+spec:
+  targetNamespace: *ns
+  commonMetadata:
+    labels: *l
+  path: ./kube/deploy/core/storage/volsync/template
+  dependsOn:
+    - name: crds
+      namespace: flux-system
+  postBuild:
+    substitute:
+      PVC: &pvc "paca-plugins" # installed plugin state; RWX file PVC, api writes and gateway reads
+      SIZE: "5Gi"
+      SC: &sc "file"
+      SNAP: *sc
+      ACCESSMODE: "ReadWriteMany"
+      SNAP_ACCESSMODE: "ReadOnlyMany" # CephFS shallow snapshots are read-only
+      VS_APP_CURRENT_VERSION: "ghcr.io/paca-ai/paca-api:0.23.0@sha256:3bf3e515d545769f690000debd30cd049bc0a1c9a3a09ff558bb68aa9a00f39c" # per-update backup trigger
+      RUID: &uid "1000" # files are world-readable; the restic mover only reads them
+      RGID: *uid
+      RFSG: *uid
+  healthChecks:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      name: *pvc
+      namespace: *ns
+    - apiVersion: volsync.backube/v1alpha1
+      kind: ReplicationSource
+      name: "paca-plugins-r2-updates-restic"
+      namespace: *ns
+  healthCheckExprs:
+    - apiVersion: volsync.backube/v1alpha1
+      kind: ReplicationSource
+      current: status.latestMoverStatus.result == "Successful"
+      failed: status.latestMoverStatus.result == "Failed"
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
   name: paca-sandbox
   namespace: &ns paca
   labels: &l
     app.kubernetes.io/name: paca
 spec:
-  targetNamespace: paca-sandbox # the chart creates this namespace; this KS only applies CNPs
+  targetNamespace: paca-sandbox # the repo owns this namespace (ns.yaml); this KS applies the sandbox RBAC and CNP
   commonMetadata:
     labels: *l
   path: ./kube/deploy/apps/paca/sandbox

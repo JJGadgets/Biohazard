@@ -1,217 +1,536 @@
 ---
-# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/helm.toolkit.fluxcd.io/helmrelease_v2.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s/helm-charts/app-template-4.6.2/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
-  name: paca
-  namespace: paca
+  name: &app paca
+  namespace: *app
 spec:
+  interval: 5m
   chartRef:
     kind: OCIRepository
-    name: paca
-    namespace: paca
+    name: app-template
+    namespace: *app
   values:
-    publicUrl: "https://${APP_DNS_PACA}"
-    secrets:
-      existingSecret: paca-secrets # ExternalSecret composes 1Password + CNPG + OBC credentials
-    postgres:
-      enabled: false # dedicated CNPG cluster pg-paca replaces the bundled Postgres
-    valkey:
-      enabled: true
-      image:
-        repository: valkey/valkey
-        tag: "8-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f"
-      persistence:
-        enabled: true
-        size: 5Gi
-        storageClassName: file
-    rustfs:
-      enabled: false # Ceph RGW replaces the bundled RustFS
-    storage:
-      provider: rustfs # any provider except "s3" makes the API use path-style, which RGW needs
-      endpoint: "rook-ceph-rgw-${CLUSTER_NAME}.rook-ceph.svc:6953"
-      region: us-east-1
-      bucket: paca
-      useSSL: false
-    api:
-      image:
-        repository: ghcr.io/paca-ai/paca-api
-        tag: "0.22.3@sha256:ee03359737469830bf4d51a2ec12c54ff45ce9a070e099730e9ea832f3c7400e"
-      cookieSecure: true # TLS ends at envoy-internal
-      trustedProxyHops: 2 # envoy-internal and gateway Caddy each append XFF
+    global:
+      nameOverride: paca # keeps the app.kubernetes.io/name pod label paca so the app netpol endpointSelector matches
+      fullnameOverride: paca # resource names stay paca-api, paca-web, ... as the Caddyfile, URLs and secrets reference them
+    controllers:
+      api:
+        type: deployment
+        replicas: 1
+        strategy: RollingUpdate
+        pod:
+          labels:
+            db.home.arpa/pg: pg-paca # egress to the dedicated CNPG cluster
+            authentik.home.arpa/oidc: allow # egress to authentik for SSO
+            egress.home.arpa/github: allow # egress for plugin fetch and git webhooks
+        containers:
+          app:
+            image:
+              repository: ghcr.io/paca-ai/paca-api
+              tag: "0.23.0@sha256:3bf3e515d545769f690000debd30cd049bc0a1c9a3a09ff558bb68aa9a00f39c"
+            env:
+              TZ: "${CONFIG_TZ}"
+              ENV: production
+              PORT: "8080"
+              SANDBOX_DOCKER_IN_SANDBOX: "false" # avoids privileged docker:dind sidecars in the sandbox namespace
+              STORAGE_PROVIDER: rustfs # any value except "s3" makes the API use path-style SigV4, which rustfs needs
+              STORAGE_ENDPOINT: paca-storage:9000
+              STORAGE_PUBLIC_URL: "https://${APP_DNS_PACA}/storage"
+              STORAGE_REGION: us-east-1
+              STORAGE_BUCKET: paca
+              STORAGE_USE_SSL: "false"
+              PUBLIC_URL: "https://${APP_DNS_PACA}"
+              TRUSTED_PROXY_HOPS: "2" # envoy-internal and gateway Caddy each append X-Forwarded-For
+              COOKIE_SECURE: "true" # TLS ends at envoy-internal
+              ADMIN_USERNAME: admin
+              JWT_ACCESS_TTL: 15m
+              JWT_REFRESH_TTL: 168h
+              JWT_REFRESH_SESSION_TTL: 24h
+              AUTH_RATE_LIMIT_PER_MINUTE: "20"
+              PLUGINS_STORE: local
+              PLUGINS_WASM_DIR: /plugins
+              PLUGINS_FRONTEND_DIR: /plugins-frontend
+              PLUGINS_MCP_DIR: /plugins-mcp
+              PLUGINS_SKILLS_DIR: /plugins-skills
+              PLUGIN_FETCH_PRIVATE_HOSTS: "" # empty blocks all private addresses
+              PLUGIN_FETCH_ALLOW_CGNAT: "false"
+              JEV_PRIVATE_HOSTS: "" # empty blocks all private addresses
+              AI_AGENT_URL: http://paca-agent-runner:8080
+              AI_AGENT_INTERNAL_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: &secrets paca-secrets
+                    key: INTERNAL_API_KEY # env name differs from the secret key, so it needs an explicit ref
+              GIT_WEBHOOK_PUBLIC_URL: "" # empty falls back to PUBLIC_URL
+              SSH_BASTION_HOST: "" # descriptive only; sshBastion is off
+              PORT_FORWARD_HOST: "" # descriptive only; portForward is off
+            envFrom:
+              - secretRef:
+                  name: *secrets # composes DATABASE_URL, REDIS_URL, JWT_SECRET, ADMIN_PASSWORD, ENCRYPTION_KEY, STORAGE_* keys
+            securityContext:
+              readOnlyRootFilesystem: true
+              allowPrivilegeEscalation: false # entrypoint runs as root, chowns plugin dirs, then su-exec app:app; no capabilities.drop
+            resources:
+              requests:
+                cpu: 100m
+                memory: 128Mi
+              limits:
+                memory: 512Mi # upstream chart default (docker-compose parity)
+            probes:
+              liveness:
+                enabled: true
+                type: HTTP
+                path: /api/healthz
+                port: 8080
+              readiness:
+                enabled: true
+                type: HTTP
+                path: /api/healthz
+                port: 8080
+              startup:
+                enabled: true # first boot runs DB migrations; give them time before liveness kicks in
+                type: HTTP
+                path: /api/healthz
+                port: 8080
+                spec:
+                  periodSeconds: 1
+                  failureThreshold: 300
+                  initialDelaySeconds: 5
+      web:
+        type: deployment
+        replicas: 1
+        strategy: RollingUpdate
+        containers:
+          app:
+            image:
+              repository: ghcr.io/paca-ai/paca-web
+              tag: "0.23.0@sha256:3b5e9c79db0b367d6ea6349eb535f895f5cc0704665cf2a6f21de8c920b5f82f"
+            env:
+              TZ: "${CONFIG_TZ}"
+            securityContext: &sc
+              readOnlyRootFilesystem: true
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                memory: 256Mi # upstream chart default (docker-compose parity)
+            probes:
+              liveness:
+                enabled: true
+                type: TCP
+                port: 3000
+              readiness:
+                enabled: true
+                type: TCP
+                port: 3000
+      realtime:
+        type: deployment
+        replicas: 1
+        strategy: RollingUpdate
+        containers:
+          app:
+            image:
+              repository: ghcr.io/paca-ai/paca-realtime
+              tag: "0.23.0@sha256:4d5312d48e806a029c5b74e681fe5553d33abf30a9aeba727e4c1d8b488b015d"
+            env:
+              TZ: "${CONFIG_TZ}"
+              PORT: "3001"
+              NODE_ENV: production
+              API_URL: http://paca-api:8080
+              CORS_ORIGINS: "https://${APP_DNS_PACA}"
+              LOG_LEVEL: info
+            envFrom:
+              - secretRef:
+                  name: *secrets # realtime reads REDIS_URL from it
+            securityContext: *sc
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                memory: 256Mi # upstream chart default (docker-compose parity)
+            probes:
+              liveness:
+                enabled: true
+                type: HTTP
+                path: /healthz
+                port: 3001
+              readiness:
+                enabled: true
+                type: HTTP
+                path: /healthz
+                port: 3001
+      agent-runner:
+        type: deployment
+        replicas: 1
+        strategy: RollingUpdate
+        serviceAccount:
+          identifier: agent-runner
+        pod:
+          automountServiceAccountToken: true # manages sandbox pods through the k8s API
+          labels:
+            db.home.arpa/pg: pg-paca # egress to the dedicated CNPG cluster
+            egress.home.arpa/apiserver: allow # egress to the k8s API server for sandbox management
+        containers:
+          app:
+            image:
+              repository: ghcr.io/paca-ai/paca-agent-runner
+              tag: "0.23.0@sha256:8b1cb1a5c2345f0ee5bff5e2d1a8ccda6a717e372517b959592ee8113980c723"
+            env:
+              TZ: "${CONFIG_TZ}"
+              VALKEY_URL:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets
+                    key: REDIS_URL # env name differs from the secret key, so it needs an explicit ref
+              PACA_API_URL: http://paca-api.paca.svc:8080 # FQDN: forwarded verbatim into sandbox pods that live in paca-sandbox
+              PACA_GATEWAY_URL: http://paca-gateway.paca.svc:8080 # internal plugin-bundle port
+              AGENT_SERVER_IMAGE: ghcr.io/paca-ai/paca-agent-server-goose:0.23.0@sha256:1e1ce640ca063dce14dd7be99946fe1463285a0356499b638f53eb5d41058461
+              SANDBOX_BACKEND: kubernetes
+              SANDBOX_NAMESPACE: paca-sandbox # must match the namespace the sandbox Role and RoleBinding grant access in
+              SANDBOX_POD_READY_TIMEOUT: 5m
+              SANDBOX_DOCKER_IN_SANDBOX: "false"
+              SANDBOX_CPU_LIMIT: "2"
+              SANDBOX_MEMORY_LIMIT: 4Gi
+              # SANDBOX_ENVIRONMENTS_STORAGE_CLASS omitted on purpose: upstream only sets it when a class is named, and an empty PVC storageClassName means no dynamic provisioning, not the cluster default
+              WORKER_CONCURRENCY: "2" # default 10 would allow 20 CPU / 40Gi sandbox bursts
+              CHAT_SANDBOX_IDLE_TIMEOUT_MINUTES: "3"
+              AGENT_EVENTS_STREAM_MAXLEN: "100000"
+              AGENT_RUNNER_ALLOWED_AGENT_IDS: "*"
+              LOG_LEVEL: info
+            envFrom:
+              - secretRef:
+                  name: *secrets # composes DATABASE_URL, INTERNAL_API_KEY, ENCRYPTION_KEY
+            securityContext: *sc
+            resources:
+              requests:
+                cpu: 100m
+                memory: 128Mi
+              limits:
+                memory: 512Mi # upstream chart default (docker-compose parity)
+            probes:
+              liveness:
+                enabled: true
+                type: HTTP
+                path: /llm/models
+                port: 8080
+              readiness:
+                enabled: true
+                type: HTTP
+                path: /llm/models
+                port: 8080
+      gateway:
+        type: deployment
+        replicas: 1
+        strategy: RollingUpdate
+        pod:
+          labels:
+            ingress.home.arpa/envoy-internal: allow # the internal HTTPRoute reaches the gateway through this label
+        containers:
+          app:
+            image:
+              repository: caddy
+              tag: "2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+            env:
+              TZ: "${CONFIG_TZ}"
+              PLUGINS_STORE: local
+              SITE_ADDRESS: ":80" # TLS ends at envoy-internal; Caddy serves plain HTTP behind it
+              API_UPSTREAM: paca-api:8080
+              REALTIME_UPSTREAM: paca-realtime:3001
+              WEB_UPSTREAM: paca-web:3000
+              AGENT_RUNNER_UPSTREAM: paca-agent-runner:8080
+              STORAGE_UPSTREAM: paca-storage:9000
+            securityContext:
+              readOnlyRootFilesystem: true
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: ["ALL"]
+                add: ["NET_BIND_SERVICE"] # Caddy binds :80, a privileged port; without this capability the bind fails
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                memory: 256Mi # upstream chart default (docker-compose parity)
+            probes:
+              liveness:
+                enabled: true
+                type: TCP
+                port: 80
+              readiness:
+                enabled: true
+                type: TCP
+                port: 80
+      valkey:
+        type: deployment # app-template 5.0.1 renders volumeClaimTemplates but has no values path to mount them into containers; a Deployment with an inline PVC is the portable shape
+        replicas: 1
+        strategy: Recreate # single-writer RWO PVC
+        containers:
+          app:
+            image:
+              repository: valkey/valkey
+              tag: "8-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f"
+            command:
+              - sh
+              - -c
+              - 'exec valkey-server --appendonly yes --requirepass "$VALKEY_PASSWORD"' # password via env, not argv, so it stays out of the process list
+            env:
+              TZ: "${CONFIG_TZ}"
+              VALKEY_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets
+                    key: VALKEY_PASSWORD
+            securityContext: *sc
+            resources:
+              requests:
+                cpu: 100m
+                memory: 128Mi
+              limits:
+                memory: 512Mi # upstream chart default (docker-compose parity)
+            probes:
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                      - sh
+                      - -c
+                      - 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli ping | grep -q PONG'
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  exec:
+                    command:
+                      - sh
+                      - -c
+                      - 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli ping | grep -q PONG'
+      storage:
+        type: deployment
+        replicas: 1
+        strategy: Recreate # single-writer RWO PVC
+        pod:
+          securityContext:
+            runAsUser: 10001 # rustfs image user (docker-compose.prod.yml parity)
+            runAsGroup: 10001
+            fsGroup: 10001 # makes the paca-data PVC group-writable so rustfs can create its data dir
+        containers:
+          app:
+            image:
+              repository: docker.io/rustfs/rustfs
+              tag: "1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c"
+            env:
+              TZ: "${CONFIG_TZ}"
+              RUSTFS_ACCESS_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets
+                    key: STORAGE_ACCESS_KEY_ID # single source of truth shared with the api
+              RUSTFS_SECRET_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets
+                    key: STORAGE_SECRET_ACCESS_KEY
+              RUSTFS_VOLUMES: /data/rustfs0
+              RUSTFS_ADDRESS: 0.0.0.0:9000
+            securityContext:
+              readOnlyRootFilesystem: true
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                memory: 1Gi # rustfs chart default (docker-compose parity)
+            probes:
+              liveness:
+                enabled: true
+                type: HTTP
+                path: /health
+                port: 9000
+              readiness:
+                enabled: true
+                type: HTTP
+                path: /health
+                port: 9000
+    service:
+      api:
+        controller: api
+        ports:
+          http:
+            port: 8080
+            targetPort: 8080
+            protocol: HTTP
+            appProtocol: http
+      web:
+        controller: web
+        ports:
+          http:
+            port: 3000
+            targetPort: 3000
+            protocol: HTTP
+            appProtocol: http
+      realtime:
+        controller: realtime
+        ports:
+          http:
+            port: 3001
+            targetPort: 3001
+            protocol: HTTP
+            appProtocol: http
+      agent-runner:
+        controller: agent-runner
+        ports:
+          http:
+            port: 8080
+            targetPort: 8080
+            protocol: HTTP
+            appProtocol: http
+      gateway:
+        controller: gateway
+        primary: true # the HTTPRoute default backend is this service
+        ports:
+          http:
+            port: 80
+            targetPort: 80
+            protocol: HTTP
+            appProtocol: http
+            primary: true
+          internal:
+            port: 8080
+            targetPort: 8080
+            protocol: HTTP
+            appProtocol: http
+      valkey:
+        controller: valkey
+        ports:
+          valkey:
+            port: 6379
+            targetPort: 6379
+            protocol: TCP
+      storage:
+        controller: storage
+        ports:
+          http:
+            port: 9000
+            targetPort: 9000
+            protocol: HTTP
+            appProtocol: http
+    route:
+      paca:
+        hostnames: ["${APP_DNS_PACA}"]
+        parentRefs:
+          - name: envoy-internal
+            namespace: ingress
+            sectionName: internal # TLS ends here; the gateway Caddy serves plain HTTP behind it
+        labels:
+          app.kubernetes.io/name: paca
+        rules:
+          - backendRefs:
+              - identifier: gateway # explicit: autoDetectService only fires with a single service, and paca has seven
+                port: 80
+    persistence:
       plugins:
-        store: local
-        persistence:
-          enabled: true
-          accessMode: ReadWriteMany
-          storageClassName: file
-          size: 5Gi
-    web:
-      enabled: true
-      image:
-        repository: ghcr.io/paca-ai/paca-web
-        tag: "0.22.3@sha256:743dd4d7efc7895f821a37a7116347c2c816e0a57d9a04bf8e34dcbba7f09b09"
-    realtime:
-      replicaCount: 1
-      image:
-        repository: ghcr.io/paca-ai/paca-realtime
-        tag: "0.22.3@sha256:dbf998c51b2549d5ac9d105ba23f96591922a7cd6877f0f40b85732e362a4094"
-    agentRunner:
-      enabled: true
-      image:
-        repository: ghcr.io/paca-ai/paca-agent-runner
-        tag: "0.22.3@sha256:e78362536cbd1df78c4f2947c38716b8693b42af0fbf4d705dfd4def82c19681"
-      workerConcurrency: 2 # default 10 would allow 20 CPU / 40Gi sandbox bursts
-      sandbox:
-        backend: kubernetes
-        dockerInSandbox: false # avoids privileged docker:dind sidecars in the sandbox namespace
-        image:
-          repository: ghcr.io/paca-ai/paca-agent-server-goose
-          tag: "0.22.3@sha256:d337129c12c28bba64f69fc2998a61952870cc0c8d2e8b35349a642461ec67b4"
-        # namespace stays unset: the chart creates paca-sandbox and scopes its RBAC there
-        environments:
-          storageClassName: "" # cluster default StorageClass
-      sshBastion:
-        enabled: false # no per-environment NodePort root shell
-      portForward:
-        enabled: false # no per-environment NodePort exposure
-    gateway:
-      image:
-        repository: caddy
-        tag: "2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
-      autoHttps: false # TLS ends at envoy-internal
-      service:
-        type: ClusterIP
-        port: 80
-    ingress:
-      enabled: false # HTTPRoute paca on envoy-internal replaces the chart Ingress
-    nfsProvisioner:
-      enabled: false # the cluster has a real RWX class (file)
-  postRenderers: # the chart has no pod label/hostAliases/env extension points; JSON6902 patches add them (llmkube precedent)
-    - kustomize:
-        patches:
-          - target:
-              group: apps
-              version: v1
-              kind: Deployment
-              name: paca-api
-            patch: |-
-              - op: add
-                path: /spec/template/metadata/labels/db.home.arpa~1pg
-                value: pg-paca
-              - op: add
-                path: /spec/template/metadata/labels/s3.home.arpa~1store
-                value: rgw-${CLUSTER_NAME}
-              - op: add
-                path: /spec/template/metadata/labels/authentik.home.arpa~1oidc
-                value: allow
-              - op: add
-                path: /spec/template/metadata/labels/egress.home.arpa~1github
-                value: allow
-              - op: add
-                path: /spec/template/spec/hostAliases
-                value:
-                  - ip: "${APP_IP_AUTHENTIK:=127.0.0.1}"
-                    hostnames:
-                      - "${APP_DNS_AUTHENTIK:=authentik}"
-              - op: add
-                path: /spec/template/spec/containers/0/env/-
-                value:
-                  name: TZ
-                  value: "${CONFIG_TZ}"
-              - op: add # no k8s API access needed; scaffold hardening defaults
-                path: /spec/template/spec/automountServiceAccountToken
-                value: false
-              - op: add
-                path: /spec/template/spec/enableServiceLinks
-                value: false
-          - target:
-              group: apps
-              version: v1
-              kind: Deployment
-              name: paca-agent-runner
-            patch: |-
-              - op: add
-                path: /spec/template/metadata/labels/db.home.arpa~1pg
-                value: pg-paca
-              - op: add
-                path: /spec/template/metadata/labels/s3.home.arpa~1store
-                value: rgw-${CLUSTER_NAME}
-              - op: add
-                path: /spec/template/metadata/labels/egress.home.arpa~1apiserver
-                value: allow
-              - op: add
-                path: /spec/template/spec/containers/0/env/-
-                value:
-                  name: TZ
-                  value: "${CONFIG_TZ}"
-          - target:
-              group: apps
-              version: v1
-              kind: Deployment
-              name: paca-gateway
-            patch: |-
-              - op: add
-                path: /spec/template/metadata/labels/ingress.home.arpa~1envoy-internal
-                value: allow
-              - op: add
-                path: /spec/template/metadata/labels/s3.home.arpa~1store
-                value: rgw-${CLUSTER_NAME}
-              - op: add
-                path: /spec/template/spec/containers/0/env/-
-                value:
-                  name: STORAGE_UPSTREAM # chart sets this only when bundled rustfs is enabled
-                  value: rook-ceph-rgw-${CLUSTER_NAME}.rook-ceph.svc:6953
-              - op: add
-                path: /spec/template/spec/containers/0/env/-
-                value:
-                  name: TZ
-                  value: "${CONFIG_TZ}"
-              - op: add # no k8s API access needed; scaffold hardening defaults
-                path: /spec/template/spec/automountServiceAccountToken
-                value: false
-              - op: add
-                path: /spec/template/spec/enableServiceLinks
-                value: false
-          - target:
-              group: apps
-              version: v1
-              kind: Deployment
-              name: paca-realtime
-            patch: |-
-              - op: add
-                path: /spec/template/spec/containers/0/env/-
-                value:
-                  name: TZ
-                  value: "${CONFIG_TZ}"
-              - op: add # no k8s API access needed; scaffold hardening defaults
-                path: /spec/template/spec/automountServiceAccountToken
-                value: false
-              - op: add
-                path: /spec/template/spec/enableServiceLinks
-                value: false
-          - target:
-              group: apps
-              version: v1
-              kind: Deployment
-              name: paca-web
-            patch: |-
-              - op: add # no k8s API access needed; scaffold hardening defaults
-                path: /spec/template/spec/automountServiceAccountToken
-                value: false
-              - op: add
-                path: /spec/template/spec/enableServiceLinks
-                value: false
-          - target:
-              group: apps
-              version: v1
-              kind: StatefulSet
-              name: paca-valkey
-            patch: |-
-              - op: add # no k8s API access needed; scaffold hardening defaults
-                path: /spec/template/spec/automountServiceAccountToken
-                value: false
-              - op: add
-                path: /spec/template/spec/enableServiceLinks
-                value: false
-          # paca-web has no env ops: its pod spec has no env array, so a JSON6902 add to /env/- would fail
+        existingClaim: paca-plugins # VolSync-backed RWX PVC; api writes, gateway reads
+        advancedMounts:
+          api:
+            app:
+              - subPath: backend
+                path: /plugins
+              - subPath: frontend
+                path: /plugins-frontend
+              - subPath: mcp
+                path: /plugins-mcp
+              - subPath: skills
+                path: /plugins-skills
+          gateway:
+            app:
+              - subPath: frontend
+                path: /var/www/plugins
+                readOnly: true
+              - subPath: mcp
+                path: /var/www/plugins-mcp
+                readOnly: true
+              - subPath: skills
+                path: /var/www/plugins-skills
+                readOnly: true
+      valkey-data:
+        existingClaim: paca-valkey-data
+        advancedMounts:
+          valkey:
+            app:
+              - path: /data
+      storage-data:
+        existingClaim: paca-data # VolSync-backed block PVC holding all app object data
+        advancedMounts:
+          storage:
+            app:
+              - path: /data
+      gateway-config:
+        type: configMap
+        name: paca-config # rendered by app/config/kustomization.yaml from the verbatim upstream Caddyfile
+        advancedMounts:
+          gateway:
+            app:
+              - subPath: Caddyfile
+                path: /etc/caddy/Caddyfile
+                readOnly: true
+      caddy-data:
+        type: emptyDir
+        advancedMounts:
+          gateway:
+            app:
+              - path: /data
+      tmp:
+        type: emptyDir
+        medium: Memory
+        sizeLimit: 128Mi
+        advancedMounts:
+          api:
+            app:
+              - path: /tmp
+          gateway:
+            app:
+              - path: /tmp
+          web:
+            app:
+              - path: /tmp
+          realtime:
+            app:
+              - path: /tmp
+    serviceAccount: # app-template sets this single SA on every controller that lacks one; it has no effect on the other six, which mount no token, and the SA holds only the paca-sandbox RoleBinding
+      agent-runner:
+        forceRename: paca-agent-runner # the sandbox RoleBinding subject references this exact name
+    defaultPodOptionsStrategy: merge # lets per-controller pod securityContext merge with the default seccompProfile
+    defaultPodOptions:
+      hostAliases:
+        - ip: "${APP_IP_AUTHENTIK:=127.0.0.1}"
+          hostnames: ["${APP_DNS_AUTHENTIK:=authentik}"]
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      automountServiceAccountToken: false # scaffold hardening; agent-runner opts in per-controller
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile: { type: "RuntimeDefault" } # upstream images boot as root (api chown, caddy, agent-runner, goose); runAsNonRoot is not viable, PSA baseline is the ceiling
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: "fuckoff.home.arpa/{{ .Release.Name }}"
+                    operator: DoesNotExist
+    # networkpolicies: intentionally not used. The app-local CiliumNetworkPolicies in netpol.yaml and
+    # sandbox/netpol.yaml already enforce same-namespace isolation and the sandbox rules; a built-in
+    # Kubernetes NetworkPolicy here would duplicate them.

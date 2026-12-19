@@ -13,7 +13,7 @@ spec:
         - matchLabels:
             io.kubernetes.pod.namespace: paca
             app.kubernetes.io/name: paca
-            app.kubernetes.io/component: agent-runner
+            app.kubernetes.io/controller: agent-runner # app-template stamps this label on every pod; it replaces the upstream chart's component label
       toPorts:
         - ports:
             - port: "3284" # goose serve
