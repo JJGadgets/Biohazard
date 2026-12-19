@@ -1,4 +1,4 @@
-# ADR-0007: Add Daily Age-Encrypted pg_dumpall Backups to Cloudflare R2 via rclone Crypt
+# ADR-0008: Add Daily Age-Encrypted pg_dumpall Backups to Cloudflare R2 via rclone Crypt
 
 ## Status
 
@@ -13,6 +13,7 @@ Accepted
 - 2026-12-12 — initial draft: standalone per-cluster CronJobs under their own app and Kustomization.
 - 2026-12-12 — revised before merge per the owner's amending instruction (verbatim in Deciders): the backup is not its own app/Kustomization; it is DRY-ed into the CNPG cluster template and rendered by each individual cluster's existing `ks.yaml`. The pipeline, secret contract, and security decisions are unchanged. This record had not merged and had not been applied to the cluster, so it is revised in place rather than superseded, keeping a single source of truth.
 - 2026-12-19 — renumbered 0004 → 0007 because upstream merged two ADR-0004 and two ADR-0005 records since this draft; 0007 is the next free number. Revised for the image handoff: the owner built and pushed the image as ghcr.io/jjgadgets/pg-dump-s3 (tag rolling, stable channel) from jjgadgets/containers apps/pg-dump-s3/ with an entrypoint that owns the pg_dumpall → age → rclone pipeline; the CronJob delegates to it (DUMPALL=true, PG_APP_NAME env, uid/gid 1000); the manifest pins the digest (sha256:2654210f7066720da9861792402e573e282cf08fef053af4e2b8f724d3b9ffc6); the in-repo Dockerfile is removed (build source of truth is the containers repo). Pipeline flags, secret contract, and security decisions are unchanged.
+- 2026-12-20 — renumbered 0007 → 0008 because upstream merged ADR-0007 (Qwen3-ASR) while this draft was open. Revised per the owner's instruction: `enableSuperuserAccess: true` is set directly in the cluster template (`template/cnpg.yaml`) instead of per-cluster strategic-merge patches in the three owning `ks.yaml` files; the per-cluster patches are removed. The pipeline, secret contract, and security decisions are unchanged.
 
 ## Deciders
 
@@ -23,6 +24,10 @@ Repo owner (JJGadgets / jj), with agent assistance for research, verification, a
 Amending instruction (2026-12-12, before merge), verbatim:
 
 > "don't make the backup its own app and ks. instead, DRY it and put it inside the CNPG cluster template such that it's owned by the individual CNPG cluster's ks.yaml."
+
+Amending instruction (2026-12-20, before merge), verbatim:
+
+> "set the CNPG cluster template itself to enable superuser access rather than patching it for every CNPG cluster instance."
 
 ## Context
 
@@ -105,7 +110,7 @@ Secret flow (no secrets in Git): 1Password item `"pg-backup - biohazard"` (field
 
 Enabling changes decided together with this record (required for the job to work):
 
-- **Enable superuser access:** `spec.enableSuperuserAccess: true` on the three Clusters via strategic-merge patches in the Kustomizations that own them (`clusters/default/ks.yaml`, `clusters/home/ks.yaml`, `kube/deploy/apps/authentik/ks.yaml`). Reversible: flipping it back to false NULLs the password and the operator deletes the Secret; no app uses the `postgres` role today.
+- **Enable superuser access:** the cluster template (`template/cnpg.yaml`) sets `spec.enableSuperuserAccess: true` directly, so every cluster rendered from the template gets it — no per-cluster patches. Reversible: flipping it back to false NULLs the password and the operator deletes the Secret; no app uses the `postgres` role today.
 - **Fix legacy healthChecks:** the `healthChecks` in `clusters/default/ks.yaml` and `clusters/home/ks.yaml` still reference the removed PGO `PostgresCluster` kind; switch them to `postgresql.cnpg.io/v1 Cluster` as part of this change. `.agents/cnpg.md` mandates this switch when editing those files, and without it those Kustomizations stay NotReady and the new jobs' `dependsOn` would stall.
 - **Add `1-core-secrets-es-1p` to `dependsOn`:** the three cluster Kustomizations gain `1-core-secrets-es-1p` in `dependsOn`, symmetric with their existing `1-core-secrets-es-k8s` dependency, so the backup ExternalSecrets wait for the 1Password-backed ExternalSecret path. The repo is already 1P-coupled via the global substituteFrom `biohazard-vars` with `optional: false`, so this adds no new coupling.
 
@@ -120,7 +125,7 @@ DRY note: one template file is the DRY mechanism — the anchors limitation that
 ## Rationale
 
 - The owner's spec is the primary driver: simple, readable daily CronJob, age PQC envelope before anything leaves, rclone crypt to R2, provider-side lifecycle. The 2026-12-12 amendment adds the manifest-structure driver: DRY it inside the CNPG cluster template, owned by each individual cluster's existing `ks.yaml`. Option 10's pipeline substance plus option 4's rendering satisfies every clause.
-- Superuser `pg_dumpall` is a hard technical requirement for a complete logical dump (globals), and the verified CNPG 1.30 default (`enableSuperuserAccess: false`) means the existing app Secret cannot do the job. The enabling patch is minimal, scoped to the three Kustomizations that already own the clusters, and fully reversible.
+- Superuser `pg_dumpall` is a hard technical requirement for a complete logical dump (globals), and the verified CNPG 1.30 default (`enableSuperuserAccess: false`) means the existing app Secret cannot do the job. The template setting is one line, applies to every cluster rendered from the template, and is fully reversible.
 - Per-cluster jobs are the only shape that reuses the existing label-based netpols: `db.home.arpa/pg` holds one value per pod and the ingress CNP `pg-<cluster>-cnpg` is namespace-scoped, so a single multi-cluster pod could not opt into three clusters' policies without new netpols or cross-namespace secret RBAC. Running each job in its cluster's namespace with the existing labels means zero netpol changes and the smallest possible secret blast radius.
 - age before rclone satisfies "before rclone sends anything" with a hard PQC guarantee: v1.4.0 is post-quantum by default and `AGE_PQC_REQUIRED=YES` turns a non-PQ recipient into an error rather than a silent downgrade. The private identity never enters the cluster.
 - rclone crypt adds a second, independent encryption layer (filenames and content) on top of the age envelope — defense in depth the owner explicitly required.
@@ -231,7 +236,7 @@ Repository references (all inspected 2026-12-12):
 - Legacy NAS dump CronJob: `kube/deploy/core/db/pg/clusters/template/dump-local.yaml`
 - Per-cluster netpol opt-ins: `kube/deploy/core/db/pg/clusters/template/netpol.yaml` (`apps-to-pg-<cluster>`, `pg-<cluster>-cnpg`)
 - R2 egress label policy: `kube/deploy/core/_networking/cilium/netpols/labelled-allow-egress.yaml` (`labelled-allow-egress-cloudflare-r2`)
-- Kustomizations to patch: `kube/deploy/core/db/pg/clusters/default/ks.yaml`, `kube/deploy/core/db/pg/clusters/home/ks.yaml`, `kube/deploy/apps/authentik/ks.yaml`
+- Cluster template setting the superuser flag: `kube/deploy/core/db/pg/clusters/template/cnpg.yaml`
 - ClusterSecretStore `1p`: `kube/deploy/core/secrets/external-secrets/stores/1password/clustersecretstore.yaml`
 - CNPG guide and legacy-migration mandate: `.agents/cnpg.md`
 - Posture: `AGENTS.md`, `.agents/security.md`, `.agents/networking.md`
