@@ -138,7 +138,7 @@ k8s-ir cannot run natively on macOS (it needs Linux user namespaces, mount suppo
 
 ## Risks and Mitigations
 
-- **No upstream LICENSE (legal/supply chain).** GitHub reports `license: null`; no root LICENSE exists. Mitigations: pin the SHA; do not redistribute binaries; the owner directed usage and sign-off is recorded above; ask upstream for a license; do not automerge updates.
+- **No upstream LICENSE at the pinned snapshot (legal/supply chain).** At decision time GitHub reported `license: null` and no root LICENSE existed. Update: upstream added an Apache-2.0 LICENSE on 2026-12-19 (commit d04dd1f975b8, "License k8s-ir under Apache 2.0 and document eBPF and fixture terms"; https://github.com/whazor/k8s-ir); the repo API now reports `license: apache-2.0`. Our submodule pin (`90e898c5`, 2026-12-19T15:01Z) PREDATES that commit, so the pinned snapshot still has no license file. Mitigations: pin the SHA; do not redistribute binaries; the owner directed usage and sign-off is recorded above; do not automerge updates. Bumping the pin to a licensed snapshot is an optional follow-up requiring re-verification.
 - **Cold Bazel+Nix GHA build time unknown.** Mitigations: actions/cache on the Bazel output base + Nix store; set `timeout-minutes` from measurement; schedule-only fallback if the build proves too slow for PR gating. Build reproducibility is pinned via the nixpkgs revision constant plus the non-fatal drift warning documented in Version pins.
 - **Nix install in GHA.** Mitigation: verify a digest-pinnable Nix installer during implementation.
 - **macOS local runs.** k8s-ir needs a Linux amd64 environment; documented as a VM requirement with GHA authoritative.
