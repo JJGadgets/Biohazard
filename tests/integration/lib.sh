@@ -275,20 +275,27 @@ test_cleanup() {
   server_stop # always stop the server
 }
 
-# Wait for the canary Deployment Ready condition; Ready is separate from Running.
+# Wait for the canary workload to be ready. k8s-ir Deployments expose the
+# Available condition, not a Ready condition, like upstream Kubernetes; the
+# Ready condition lives on the Pods. Readiness = Deployment
+# .status.readyReplicas == .spec.replicas == 1 AND the canary Pod's Ready
+# condition == True (all signals proven present in run-11 dumps).
 wait_canary_ready() {
   local timeout="${1:-60}" # deadline in seconds
   local i=0 # poll counter
-  local ready # Ready condition status
+  local ready_replicas replicas pod_ready # readiness signals
   while ((i < timeout * 10)); do # poll every 100ms
-    ready="$(k -n canary get deployment canary -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)" # read condition
-    if [[ "$ready" == "True" ]]; then
-      return 0 # Ready reached
+    ready_replicas="$(k -n canary get deployment canary -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)" # ready count
+    replicas="$(k -n canary get deployment canary -o jsonpath='{.spec.replicas}' 2>/dev/null || true)" # desired count
+    pod_ready="$(k -n canary get pods -l app=canary -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)" # pod condition
+    if [[ "$ready_replicas" == "1" && "$replicas" == "1" && "$pod_ready" == "True" ]]; then
+      return 0 # workload ready
     fi
     sleep 0.1
     i=$((i + 1))
   done
   k -n canary get deployment canary -o yaml || true # dump for diagnosis
+  k -n canary get pods -l app=canary -o yaml || true # dump for diagnosis
   die "canary Deployment did not reach Ready within ${timeout}s" # timeout
 }
 

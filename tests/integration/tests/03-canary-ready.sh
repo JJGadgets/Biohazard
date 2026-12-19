@@ -15,7 +15,7 @@ server_start "$(network_for_workload)" 1 # rootless by default; K8S_IR_NETWORK o
 render_profile_apply # render without cilium.io/v2 documents
 k apply --validate=false -f "$WORK_DIR/rendered-apply.yaml" # no CRD registry, so skip validation
 
-wait_canary_ready 60 # the Ready condition is separate from the Running phase
+wait_canary_ready 60 # readyReplicas plus the Pod Ready condition; separate from the Running phase
 
 replicas="$(k -n canary get deployment canary -o jsonpath='{.spec.replicas}')" # desired replicas
 [[ "$replicas" == "1" ]] || die "replicas: got [$replicas] want [1]" # single replica
