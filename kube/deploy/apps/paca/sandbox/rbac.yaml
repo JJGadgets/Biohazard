@@ -1,0 +1,42 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: paca-agent-runner-sandbox
+  namespace: paca-sandbox # agent-runner gets these verbs only here; there is no cluster-wide grant
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch", "delete"] # one Job per ephemeral conversation
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["create", "get", "list", "watch", "patch", "delete"] # one Deployment per static environment; patch starts and stops it
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["create", "get", "list", "watch", "delete"] # one PVC per static environment
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["create", "get", "list", "watch", "patch", "delete"] # one NodePort Service per environment with SSH or a port forward
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"] # find a Pod and read its IP and status
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"] # read logs when a sandbox fails to start
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"] # run commands in a sandbox and serve the browser terminal
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: paca-agent-runner-sandbox
+  namespace: paca-sandbox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: paca-agent-runner-sandbox
+subjects:
+  - kind: ServiceAccount
+    name: paca-agent-runner # created by the paca HelmRelease in namespace paca
+    namespace: paca # a RoleBinding may name a subject in another namespace

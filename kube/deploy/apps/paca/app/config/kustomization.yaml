@@ -1,0 +1,9 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+  - name: paca-config
+    files:
+      - ./Caddyfile
+generatorOptions:
+  disableNameSuffixHash: true # the gateway mounts a fixed Caddyfile key; a hash suffix would churn the ConfigMap name on every edit
