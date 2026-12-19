@@ -23,6 +23,7 @@ spec:
         pod:
           labels:
             db.home.arpa/pg: pg-paca # egress to the dedicated CNPG cluster
+            s3.home.arpa/store: rgw-${CLUSTER_NAME} # egress to the Ceph RGW object store
             authentik.home.arpa/oidc: allow # egress to authentik for SSO
             egress.home.arpa/github: allow # egress for plugin fetch and git webhooks
         containers:
@@ -35,8 +36,8 @@ spec:
               ENV: production
               PORT: "8080"
               SANDBOX_DOCKER_IN_SANDBOX: "false" # avoids privileged docker:dind sidecars in the sandbox namespace
-              STORAGE_PROVIDER: rustfs # any value except "s3" makes the API use path-style SigV4, which rustfs needs
-              STORAGE_ENDPOINT: paca-storage:9000
+              STORAGE_PROVIDER: rustfs # any value except "s3" makes the API use path-style SigV4, which RGW needs
+              STORAGE_ENDPOINT: rook-ceph-rgw-${CLUSTER_NAME}.rook-ceph.svc:6953
               STORAGE_PUBLIC_URL: "https://${APP_DNS_PACA}/storage"
               STORAGE_REGION: us-east-1
               STORAGE_BUCKET: paca
@@ -210,6 +211,7 @@ spec:
           automountServiceAccountToken: true # manages sandbox pods through the k8s API
           labels:
             db.home.arpa/pg: pg-paca # egress to the dedicated CNPG cluster
+            s3.home.arpa/store: rgw-${CLUSTER_NAME} # egress to the Ceph RGW object store
             egress.home.arpa/apiserver: allow # egress to the k8s API server for sandbox management
         containers:
           app:
@@ -278,6 +280,7 @@ spec:
         pod:
           labels:
             ingress.home.arpa/envoy-internal: allow # the internal HTTPRoute reaches the gateway through this label
+            s3.home.arpa/store: rgw-${CLUSTER_NAME} # egress to the Ceph RGW object store
         containers:
           app:
             image:
@@ -291,7 +294,7 @@ spec:
               REALTIME_UPSTREAM: paca-realtime:3001
               WEB_UPSTREAM: paca-web:3000
               AGENT_RUNNER_UPSTREAM: paca-agent-runner:8080
-              STORAGE_UPSTREAM: paca-storage:9000
+              STORAGE_UPSTREAM: rook-ceph-rgw-${CLUSTER_NAME}.rook-ceph.svc:6953
             securityContext:
               readOnlyRootFilesystem: true
               allowPrivilegeEscalation: false
@@ -359,56 +362,6 @@ spec:
                       - sh
                       - -c
                       - 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli ping | grep -q PONG'
-      storage:
-        type: deployment
-        replicas: 1
-        strategy: Recreate # single-writer RWO PVC
-        pod:
-          securityContext:
-            runAsUser: 10001 # rustfs image user (docker-compose.prod.yml parity)
-            runAsGroup: 10001
-            fsGroup: 10001 # makes the paca-data PVC group-writable so rustfs can create its data dir
-        containers:
-          app:
-            image:
-              repository: docker.io/rustfs/rustfs
-              tag: "1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c"
-            env:
-              TZ: "${CONFIG_TZ}"
-              RUSTFS_ACCESS_KEY:
-                valueFrom:
-                  secretKeyRef:
-                    name: *secrets
-                    key: STORAGE_ACCESS_KEY_ID # single source of truth shared with the api
-              RUSTFS_SECRET_KEY:
-                valueFrom:
-                  secretKeyRef:
-                    name: *secrets
-                    key: STORAGE_SECRET_ACCESS_KEY
-              RUSTFS_VOLUMES: /data/rustfs0
-              RUSTFS_ADDRESS: 0.0.0.0:9000
-            securityContext:
-              readOnlyRootFilesystem: true
-              allowPrivilegeEscalation: false
-              capabilities:
-                drop: ["ALL"]
-            resources:
-              requests:
-                cpu: 100m
-                memory: 256Mi
-              limits:
-                memory: 1Gi # rustfs chart default (docker-compose parity)
-            probes:
-              liveness:
-                enabled: true
-                type: HTTP
-                path: /health
-                port: 9000
-              readiness:
-                enabled: true
-                type: HTTP
-                path: /health
-                port: 9000
     service:
       api:
         controller: api
@@ -464,14 +417,6 @@ spec:
             port: 6379
             targetPort: 6379
             protocol: TCP
-      storage:
-        controller: storage
-        ports:
-          http:
-            port: 9000
-            targetPort: 9000
-            protocol: HTTP
-            appProtocol: http
     route:
       paca:
         hostnames: ["${APP_DNS_PACA}"]
@@ -483,7 +428,7 @@ spec:
           app.kubernetes.io/name: paca
         rules:
           - backendRefs:
-              - identifier: gateway # explicit: autoDetectService only fires with a single service, and paca has seven
+              - identifier: gateway # explicit: autoDetectService only fires with a single service, and paca has six
                 port: 80
     persistence:
       plugins:
@@ -514,12 +459,6 @@ spec:
         existingClaim: paca-valkey-data
         advancedMounts:
           valkey:
-            app:
-              - path: /data
-      storage-data:
-        existingClaim: paca-data # VolSync-backed block PVC holding all app object data
-        advancedMounts:
-          storage:
             app:
               - path: /data
       gateway-config:
@@ -554,7 +493,7 @@ spec:
           realtime:
             app:
               - path: /tmp
-    serviceAccount: # app-template sets this single SA on every controller that lacks one; it has no effect on the other six, which mount no token, and the SA holds only the paca-sandbox RoleBinding
+    serviceAccount: # app-template sets this single SA on every controller that lacks one; it has no effect on the other five, which mount no token, and the SA holds only the paca-sandbox RoleBinding
       agent-runner:
         forceRename: paca-agent-runner # the sandbox RoleBinding subject references this exact name
     defaultPodOptionsStrategy: merge # lets per-controller pod securityContext merge with the default seccompProfile

@@ -38,6 +38,22 @@ spec:
         storeRef:
           kind: SecretStore
           name: kubernetes-paca
+    - secretKey: S3_ACCESS_KEY_ID
+      remoteRef:
+        key: paca-s3
+        property: AWS_ACCESS_KEY_ID
+      sourceRef:
+        storeRef:
+          kind: SecretStore
+          name: kubernetes-paca
+    - secretKey: S3_SECRET_ACCESS_KEY
+      remoteRef:
+        key: paca-s3
+        property: AWS_SECRET_ACCESS_KEY
+      sourceRef:
+        storeRef:
+          kind: SecretStore
+          name: kubernetes-paca
   target:
     creationPolicy: Owner
     deletionPolicy: Retain
@@ -53,5 +69,5 @@ spec:
         POSTGRES_PASSWORD: '{{ .PG_PASSWORD }}'
         DATABASE_URL: 'postgres://{{ .PG_USERNAME }}:{{ .PG_PASSWORD }}@pg-paca-rw.paca.svc.cluster.local:5432/{{ .PG_DBNAME }}?sslmode=require' # CNPG names the database; read dbname from the app Secret
         REDIS_URL: 'redis://:{{ .SECRET_PACA_VALKEY_PASSWORD }}@paca-valkey:6379/0'
-        STORAGE_ACCESS_KEY_ID: '{{ .SECRET_PACA_STORAGE_ACCESS_KEY_ID }}' # 1Password field shared by rustfs and the api
-        STORAGE_SECRET_ACCESS_KEY: '{{ .SECRET_PACA_STORAGE_SECRET_ACCESS_KEY }}'
+        STORAGE_ACCESS_KEY_ID: '{{ .S3_ACCESS_KEY_ID }}'
+        STORAGE_SECRET_ACCESS_KEY: '{{ .S3_SECRET_ACCESS_KEY }}'
