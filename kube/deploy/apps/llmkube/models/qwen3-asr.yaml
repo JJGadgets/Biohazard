@@ -26,7 +26,7 @@ spec:
     gpu:
       enabled: true
       vendor: nvidia
-      count: 2 # Both NVIDIA slots; CUDA_VISIBLE_DEVICES=0 pins the T4.
+      count: 1 # CUDA_VISIBLE_DEVICES=0 pins the T4.
   prefetchNodeSelector:
     kubernetes.io/hostname: sinon # The model cache PVC is local to sinon.
   prefetchTolerations:
@@ -80,7 +80,7 @@ spec:
     - --asr.factory.dtype
     - float16 # Turing SM75 has no native BF16.
     - --asr.engine.mem_fraction_static
-    - "0.5" # Bound static VRAM on the shared 16 GB T4.
+    - "0.35" # Bound static VRAM on the shared 16 GB T4.
     - --asr.engine.max_running_requests
     - "1" # One request at a time.
     - --asr.engine.disable_speculative_decoding
@@ -142,7 +142,7 @@ spec:
       drop: [ALL]
     seccompProfile: {type: RuntimeDefault}
   resources:
-    gpu: 2 # Both NVIDIA slots; CUDA_VISIBLE_DEVICES=0 selects the T4.
+    gpu: 1 # Both NVIDIA slots; CUDA_VISIBLE_DEVICES=0 selects the T4.
     cpu: "1" # Audio preprocessing is CPU work.
     memory: 1Gi # Host RAM for the serving runtime.
     memoryLimit: 4Gi # Cap; tmpfs /dev/shm usage counts against it.
