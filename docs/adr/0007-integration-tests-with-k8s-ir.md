@@ -120,7 +120,7 @@ k8s-ir cannot run natively on macOS (it needs Linux user namespaces, mount suppo
 
 - k8s-ir: SHA `90e898c51af012d6fd87b6791bc58edf959debe0` (2026-12-19).
 - Bazel: 9.3.2 (upstream `.bazelversion`; do not drift).
-- Nix: the nixpkgs revision used by the pinned submodule build (recorded at implementation time; Renovate-trackable later).
+- Nix: nixpkgs revision `ac62194c3917d5f474c1a844b6fd6da2db95077d` — the HEAD of the nixos-25.05 channel as pinned on 2026-12-20 (the upstream commit is dated 2026-01-02, "[Backport release-25.05] treewide: fix or-as-identifier (#475901)"). This is the CHANNEL revision (what `nix-channel --update` serves via the channels.nixos.org 302 pointer), not the newer release-25.05 branch tip. It is a manual-bump constant (`NIXPKGS_REV` in `.github/workflows/integration.yaml`), like the k8s-ir SHA pin, and is included in the `actions/cache` key. A non-fatal workflow drift check warns (`::warning::` annotation) when the live channel revision diverges from the pin; the build continues because upstream channel movement is expected.
 - kubectl: the harness may use the repo's mise kubectl (1.35.4) against the mock API over HTTP; this is a documented skew vs upstream's kubectl v1.34.1 pin (sha256 `7721f265e18709862655affba5343e85e1980639395d5754473dafaadcaa69e3`).
 - Flux CLI: v2.10.2 (matches the repo's mise pin; sha256 `bb8d4e122bbd22224ecbbd519e0ef65d74e2468410f4293ad56926d1db769544` upstream) — stretch test only.
 - Canary images: referenced by exact k8s-ir catalog names (already digest-pinned upstream).
@@ -137,7 +137,7 @@ k8s-ir cannot run natively on macOS (it needs Linux user namespaces, mount suppo
 ## Risks and Mitigations
 
 - **No upstream LICENSE (legal/supply chain).** GitHub reports `license: null`; no root LICENSE exists. Mitigations: pin the SHA; do not redistribute binaries; the owner directed usage and sign-off is recorded above; ask upstream for a license; do not automerge updates.
-- **Cold Bazel+Nix GHA build time unknown.** Mitigations: actions/cache on the Bazel output base + Nix store; set `timeout-minutes` from measurement; schedule-only fallback if the build proves too slow for PR gating.
+- **Cold Bazel+Nix GHA build time unknown.** Mitigations: actions/cache on the Bazel output base + Nix store; set `timeout-minutes` from measurement; schedule-only fallback if the build proves too slow for PR gating. Build reproducibility is pinned via the nixpkgs revision constant plus the non-fatal drift warning documented in Version pins.
 - **Nix install in GHA.** Mitigation: verify a digest-pinnable Nix installer during implementation.
 - **macOS local runs.** k8s-ir needs a Linux amd64 environment; documented as a VM requirement with GHA authoritative.
 - **Fast-moving unlicensed upstream, "no safety guarantees."** Mitigations: pinned SHA + manual `integration:pin` task; upstream-stream failures are treated as expected, not as repo regressions.
