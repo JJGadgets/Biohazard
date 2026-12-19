@@ -86,32 +86,41 @@ jobs:
             ${{ runner.os }}-k8s-ir-
       - name: Build k8s-ir
         run: tests/integration/run.sh build # submodule server binary plus prepared catalog
-      - name: TEMPORARY Deployment field bisection diagnostic # remove in the next commit; collects data only
+      - name: TEMPORARY server config matrix diagnostic # remove in the next commit; collects data only
         run: |
           set -uo pipefail # diagnostics never fail the job
           source tests/integration/lib.sh # lib.sh turns -e back on; guard every command below
-          trap 'server_stop 2>/dev/null || true' EXIT # never orphan the sudo server
-          ensure_catalog # idempotent; the build step already prepared it
-          server_start "$(network_for_workload)" 1 # sudo auto-handling included
-          k() { kubectl --kubeconfig "$KUBECONFIG_FILE" "$@"; } # API helper
+          trap 'server_stop 2>/dev/null || true' EXIT # never orphan a sudo server
           mkdir -p "$WORK_DIR/diag" # manifest dir
-          echo "== discovery evidence"
-          k get --raw /apis 2>&1 | head -c 300; echo # groups the server serves
-          k api-resources 2>&1 | grep -iE 'deploy|^NAME' | head -5 # deployments mapping
-          if ! k api-resources 2>&1 | grep -q deployments; then # discovery must list deployments
-            echo "DISCOVERY LACKS deployments.apps; any 404s below indict the server, not the manifests"
-          fi
-          # apply_variant NAME FILE: create and classify the HTTP outcome
-          apply_variant() {
-            local name="$1" file="$2" rc=0 outcome # creation attempt
-            rc=0
-            k create --validate=false -f "$file" >"$WORK_DIR/diag/$name.out" 2>&1 || rc=$?
+          ensure_catalog # idempotent; the build step already prepared it
+          k() { kubectl --kubeconfig "$KUBECONFIG_FILE" "$@"; } # per-config kubectl helper
+          echo "== catalog image keys"
+          yq eval 'keys | .[]' "$CATALOG_DIR/catalog.json" 2>/dev/null || python3 -c 'import json,sys; [print(k) for k in sorted(json.load(open(sys.argv[1])))]' "$CATALOG_DIR/catalog.json" # dump once
+          # cfg-E uses the first catalog key that is not the canary busybox
+          alt_image="$(yq eval '[keys | .[] | select(. != "registry.k8s.io/e2e-test-images/busybox:1.37.0-1")] | .[0]' "$CATALOG_DIR/catalog.json" 2>/dev/null || true)"
+          echo "cfg-E image: ${alt_image:-NONE}"
+          # run_config LABEL NETWORK WITH_IMAGE VARIANT: one full server lifecycle
+          run_config() {
+            local label="$1" network="$2" images="$3" variant="$4" # config arguments
+            local rc=0 cm_rc=0 outcome # run state
+            echo "config=$label outcome=pending" >"$WORK_DIR/diag/$label.result" # placeholder
+            echo "== config $label (network=$network catalog=$images variant=$(basename "$variant"))"
+            server_start "$network" "$images" # die exits this config subshell; the trap cleans up
+            k create --validate=false -f "$WORK_DIR/diag/cm-namespace.yaml" >/dev/null 2>&1 || true # namespace per server
+            cm_rc=0 # sanity ConfigMap proves the server works
+            k create --validate=false -f "$WORK_DIR/diag/sanity-cm.yaml" >"$WORK_DIR/diag/$label.sanity" 2>&1 || cm_rc=$?
+            echo "sanity_configmap_rc=$cm_rc $(head -1 "$WORK_DIR/diag/$label.sanity" 2>/dev/null || true)"
+            rc=0 # the Deployment variant under test
+            k create --validate=false -f "$variant" >"$WORK_DIR/diag/$label.deploy" 2>&1 || rc=$?
             if ((rc == 0)); then outcome=created
-            elif grep -q 'InternalError' "$WORK_DIR/diag/$name.out"; then outcome=500
-            elif grep -qE 'Invalid|422' "$WORK_DIR/diag/$name.out"; then outcome=422
+            elif grep -q 'InternalError' "$WORK_DIR/diag/$label.deploy"; then outcome=500
+            elif grep -qE 'Invalid|422' "$WORK_DIR/diag/$label.deploy"; then outcome=422
             else outcome="rc=$rc"; fi
-            echo "variant=$name outcome=$outcome" # summary table row
-            head -1 "$WORK_DIR/diag/$name.out" 2>/dev/null || true # first output line
+            echo "deploy_line: $(head -1 "$WORK_DIR/diag/$label.deploy" 2>/dev/null || true)"
+            echo "config=$label outcome=$outcome sanity_cm_rc=$cm_rc" >"$WORK_DIR/diag/$label.result" # final row
+            echo "-- server log tail (last 10; watch for 'not an error')"
+            tail -10 "$LOG_DIR/k8s-ir-$network.log" 2>/dev/null || true
+            server_stop # stop before the next config starts
           }
           # Setup manifests, one file each; no stdin creates anywhere
           cat >"$WORK_DIR/diag/cm-namespace.yaml" <<'NS'
@@ -120,248 +129,100 @@ jobs:
           metadata:
             name: canary
           NS
-          cat >"$WORK_DIR/diag/cm-canary-www.yaml" <<'CW'
+          cat >"$WORK_DIR/diag/sanity-cm.yaml" <<'SC'
           apiVersion: v1
           kind: ConfigMap
           metadata:
-            name: canary-www
+            name: sanity-cm
             namespace: canary
           data:
-            index.html: "<html><body>integration-canary-ok</body></html>"
-          CW
-          cat >"$WORK_DIR/diag/cm-bisection-www.yaml" <<'BW'
-          apiVersion: v1
-          kind: ConfigMap
-          metadata:
-            name: bisection-www
-            namespace: canary
-          data:
-            index.html: "<html><body>bisection</body></html>"
-          BW
-          # bisection-0: exact current canary spec, name changed (control; expect 500)
-          cat >"$WORK_DIR/diag/bisection-0.yaml" <<'M0'
+            hello: world
+          SC
+          # D1: minimal Deployment, no command
+          cat >"$WORK_DIR/diag/d1.yaml" <<'D1'
           apiVersion: apps/v1
           kind: Deployment
           metadata:
-            name: bisection-0
-            namespace: canary
-            labels:
-              app: canary
-              app.kubernetes.io/part-of: integration
-          spec:
-            replicas: 1
-            selector:
-              matchLabels:
-                app: canary
-            template:
-              metadata:
-                labels:
-                  app: canary
-                  app.kubernetes.io/part-of: integration
-              spec:
-                containers:
-                  - name: http
-                    image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
-                    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
-                    ports:
-                      - containerPort: 8080
-                    readinessProbe:
-                      httpGet:
-                        path: /
-                        port: 8080
-                      periodSeconds: 1
-                      failureThreshold: 3
-                    livenessProbe:
-                      tcpSocket:
-                        port: 8080
-                      periodSeconds: 5
-                      failureThreshold: 3
-                    volumeMounts:
-                      - name: www
-                        mountPath: /www
-                volumes:
-                  - name: www
-                    configMap:
-                      name: canary-www
-          M0
-          # bisection-1: minimal immich-dragonfly shape (no object labels, ports, probes, volumes, strategy)
-          cat >"$WORK_DIR/diag/bisection-1.yaml" <<'M1'
-          apiVersion: apps/v1
-          kind: Deployment
-          metadata:
-            name: bisection-1
+            name: d1
             namespace: canary
           spec:
             replicas: 1
             selector:
               matchLabels:
-                app: bisection-1
+                app: d1
             template:
               metadata:
                 labels:
-                  app: bisection-1
+                  app: d1
               spec:
                 containers:
                   - name: http
                     image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
-                    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
-          M1
-          # bisection-2: minimal + object-level metadata labels like the canary
-          cat >"$WORK_DIR/diag/bisection-2.yaml" <<'M2'
+          D1
+          # D2: D1 plus the canary command
+          cat >"$WORK_DIR/diag/d2.yaml" <<'D2'
           apiVersion: apps/v1
           kind: Deployment
           metadata:
-            name: bisection-2
-            namespace: canary
-            labels:
-              app: bisection-2
-              app.kubernetes.io/part-of: integration
-          spec:
-            replicas: 1
-            selector:
-              matchLabels:
-                app: bisection-2
-            template:
-              metadata:
-                labels:
-                  app: bisection-2
-              spec:
-                containers:
-                  - name: http
-                    image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
-                    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
-          M2
-          # bisection-3: minimal + container ports
-          cat >"$WORK_DIR/diag/bisection-3.yaml" <<'M3'
-          apiVersion: apps/v1
-          kind: Deployment
-          metadata:
-            name: bisection-3
+            name: d2
             namespace: canary
           spec:
             replicas: 1
             selector:
               matchLabels:
-                app: bisection-3
+                app: d2
             template:
               metadata:
                 labels:
-                  app: bisection-3
+                  app: d2
               spec:
                 containers:
                   - name: http
                     image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
                     command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
-                    ports:
-                      - containerPort: 8080
-          M3
-          # bisection-4: minimal + the canary readiness/liveness probes
-          cat >"$WORK_DIR/diag/bisection-4.yaml" <<'M4'
+          D2
+          # cfg-A: isolated, no catalog, D1 (run 2 proved this server starts)
+          ( run_config cfg-A isolated 0 "$WORK_DIR/diag/d1.yaml" ) || true
+          # cfg-B: rootless (auto-sudo), no catalog, D1
+          ( run_config cfg-B rootless 0 "$WORK_DIR/diag/d1.yaml" ) || true
+          # cfg-C: rootless (auto-sudo), catalog, D1
+          ( run_config cfg-C rootless 1 "$WORK_DIR/diag/d1.yaml" ) || true
+          # cfg-D: rootless (auto-sudo), catalog, D2 (command)
+          ( run_config cfg-D rootless 1 "$WORK_DIR/diag/d2.yaml" ) || true
+          # cfg-E: rootless (auto-sudo), catalog, D1 with a different catalog image
+          if [[ -n "$alt_image" ]]; then
+            cat >"$WORK_DIR/diag/de.yaml" <<EOF
           apiVersion: apps/v1
           kind: Deployment
           metadata:
-            name: bisection-4
+            name: de
             namespace: canary
           spec:
             replicas: 1
             selector:
               matchLabels:
-                app: bisection-4
+                app: de
             template:
               metadata:
                 labels:
-                  app: bisection-4
+                  app: de
               spec:
                 containers:
                   - name: http
-                    image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
-                    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
-                    readinessProbe:
-                      httpGet:
-                        path: /
-                        port: 8080
-                      periodSeconds: 1
-                      failureThreshold: 3
-                    livenessProbe:
-                      tcpSocket:
-                        port: 8080
-                      periodSeconds: 5
-                      failureThreshold: 3
-          M4
-          # bisection-5: minimal + configMap volume
-          cat >"$WORK_DIR/diag/bisection-5.yaml" <<'M5'
-          apiVersion: apps/v1
-          kind: Deployment
-          metadata:
-            name: bisection-5
-            namespace: canary
-          spec:
-            replicas: 1
-            selector:
-              matchLabels:
-                app: bisection-5
-            template:
-              metadata:
-                labels:
-                  app: bisection-5
-              spec:
-                containers:
-                  - name: http
-                    image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
-                    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
-                    volumeMounts:
-                      - name: www
-                        mountPath: /www
-                volumes:
-                  - name: www
-                    configMap:
-                      name: bisection-www
-          M5
-          # bisection-6: minimal + explicit Recreate strategy (as immich postgres uses)
-          cat >"$WORK_DIR/diag/bisection-6.yaml" <<'M6'
-          apiVersion: apps/v1
-          kind: Deployment
-          metadata:
-            name: bisection-6
-            namespace: canary
-          spec:
-            replicas: 1
-            strategy:
-              type: Recreate
-            selector:
-              matchLabels:
-                app: bisection-6
-            template:
-              metadata:
-                labels:
-                  app: bisection-6
-              spec:
-                containers:
-                  - name: http
-                    image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
-                    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
-          M6
-          echo "== namespace create (visible; a failure skips the variants)"
-          ns_rc=0
-          k create --validate=false -f "$WORK_DIR/diag/cm-namespace.yaml" || ns_rc=$?
-          echo "namespace_create_rc=$ns_rc"
-          if ((ns_rc != 0)); then # a dead setup must not masquerade as data
-            echo "NAMESPACE CREATE FAILED; skipping all variants"
+                    image: $alt_image
+          EOF
+            ( run_config cfg-E rootless 1 "$WORK_DIR/diag/de.yaml" ) || true
           else
-            echo "== configmap creates (visible)"
-            k create --validate=false -f "$WORK_DIR/diag/cm-canary-www.yaml" || true # output stays visible
-            k create --validate=false -f "$WORK_DIR/diag/cm-bisection-www.yaml" || true # output stays visible
-            echo "== bisection summary table"
-            apply_variant bisection-0 "$WORK_DIR/diag/bisection-0.yaml"
-            apply_variant bisection-1 "$WORK_DIR/diag/bisection-1.yaml"
-            apply_variant bisection-2 "$WORK_DIR/diag/bisection-2.yaml"
-            apply_variant bisection-3 "$WORK_DIR/diag/bisection-3.yaml"
-            apply_variant bisection-4 "$WORK_DIR/diag/bisection-4.yaml"
-            apply_variant bisection-5 "$WORK_DIR/diag/bisection-5.yaml"
-            apply_variant bisection-6 "$WORK_DIR/diag/bisection-6.yaml"
+            echo "config=cfg-E outcome=skipped_no_alt_image" >"$WORK_DIR/diag/cfg-E.result"
           fi
-          echo "== server log tail (first 40 lines)"
-          head -40 "$LOG_DIR/k8s-ir-$(network_for_workload).log" 2>/dev/null || true
+          # cfg-F: identical to cfg-C, but the server env matches upstream cluster.py parity
+          f_home="$(mktemp -d)" # fresh HOME like TEST_TMPDIR
+          echo "== cfg-F server env parity: HOME=$f_home NO_PROXY=127.0.0.1,localhost"
+          export K8S_IR_SERVER_ENV="HOME=$f_home NO_PROXY=127.0.0.1,localhost" # cfg-F only
+          ( run_config cfg-F rootless 1 "$WORK_DIR/diag/d1.yaml" ) || true
+          unset K8S_IR_SERVER_ENV # no leak past cfg-F
+          echo "== config matrix summary"
+          cat "$WORK_DIR/diag"/cfg-*.result 2>/dev/null || echo "no results"
       - name: Run integration tests
         run: tests/integration/run.sh # stretch tests skip when their capability env is unset
       - name: Upload failure artifacts # logs and API dumps only; no kubeconfig or token material

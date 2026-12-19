@@ -108,6 +108,12 @@ server_start() {
   if [[ "$network" == "ebpf" && -n "${K8S_IR_CGROUP:-}" ]]; then # privileged eBPF mode
     env_args+=("K8S_IR_CGROUP=$K8S_IR_CGROUP") # dedicated cgroup subtree
   fi
+  # Optional K8S_IR_SERVER_ENV passthrough: extra KEY=VAL pairs for the server process only.
+  if [[ -n "${K8S_IR_SERVER_ENV:-}" ]]; then # diagnostics may need env parity with upstream
+    local extra_env # split the passthrough on whitespace
+    read -r -a extra_env <<<"$K8S_IR_SERVER_ENV"
+    env_args+=("${extra_env[@]}") # appended for both launch paths
+  fi
   log "Starting k8s-ir in $network mode" # announce
   local use_sudo="${K8S_IR_SUDO:-}" # explicit override wins
   if [[ -z "$use_sudo" && "$network" != "isolated" ]]; then # auto-detect for connected modes
