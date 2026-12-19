@@ -1,0 +1,32 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "customManagers": [
+    {
+      "description": ["Track the Hugging Face revision SHA pinned by the llmkube Model sources"],
+      "customType": "regex",
+      "managerFilePatterns": ["/^kube/deploy/apps/llmkube/models/.+\\.ya?ml$/"],
+      // Matches only active (non-commented-out) `source: hf://owner/repo@<40-hex-sha>` lines.
+      "matchStrings": [
+        "(?:^|\\n)[ \\t]*source: hf://(?<depName>[\\w.\\-]+/[\\w.\\-]+)@(?<currentDigest>[0-9a-f]{40})"
+      ],
+      "currentValueTemplate": "main", // Ref name resolved by the git-refs datasource; the digest is the value written back.
+      "packageNameTemplate": "https://huggingface.co/{{{depName}}}",
+      // HF repos are plain git repos; `git ls-remote` resolves the main ref anonymously.
+      "datasourceTemplate": "git-refs"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "llmkube Hugging Face model revisions: track the main branch digest and link the new commit",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["git-refs"],
+      "matchFileNames": ["kube/deploy/apps/llmkube/models/**"],
+      "matchUpdateTypes": ["digest"],
+      "semanticCommitScope": "hf/{{{depName}}}",
+      "changelogUrl": "https://huggingface.co/{{{depName}}}/commit/{{{newDigest}}}",
+      "prBodyNotes": "Changelog: https://huggingface.co/{{{depName}}}/commit/{{{newDigest}}}",
+      // Weights change arbitrarily between revisions; review the commit diff manually. Note: spec.fileSha256 LFS oids (qwen3-tts, qwen3-asr) are verified strictly by the operator and need a manual update when weights change.
+      "automerge": false
+    }
+  ]
+}
