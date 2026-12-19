@@ -12,7 +12,7 @@ spec:
     name: mcp
   env:
     - name: CALDAV_URL
-      value: http://radicale.radicale.svc.cluster.local # Radicale Service, port 80 -> targetPort 8080
+      value: "https://${APP_DNS_RADICALE:=radicale}" # Radicale Service, port 80 -> targetPort 8080
     - name: CALDAV_ALLOW_PLAINTEXT
       value: "true" # required for plain http to non-loopback host; AGENTS.md waives intra-cluster TLS
     - name: CALDAV_TIMEZONE
@@ -21,7 +21,7 @@ spec:
     - name: toolhive-secrets
       key: CALDAV_USERNAME
     - name: toolhive-secrets
-      key: CALDAV_PASSWORD
+      key: CALDAV_PASSWORD # authentik app password
   resourceOverrides:
     proxyDeployment:
       podTemplateMetadataOverrides:
@@ -57,8 +57,8 @@ spec:
             requests:
               cpu: 10m
             limits:
-              cpu: "1"
-              memory: 512Mi
+              cpu: "4"
+              memory: 250Mi
 ---
 # yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
 apiVersion: cilium.io/v2
@@ -72,11 +72,13 @@ spec:
       app: caldav
       toolhive: "true"
   egress: # egress half of the caldav-radicale netpol pair; ingress half is in kube/deploy/apps/radicale/app/netpol.yaml
-    - toEndpoints:
-        - matchLabels:
-            io.kubernetes.pod.namespace: radicale
-            app.kubernetes.io/name: radicale
-      toPorts:
-        - ports:
-            - port: "8080" # pod target port; Radicale Service maps 80 -> 8080
-              protocol: TCP
+    # - toEndpoints:
+    #     - matchLabels:
+    #         io.kubernetes.pod.namespace: radicale
+    #         app.kubernetes.io/name: radicale
+    #   toPorts:
+    #     - ports:
+    #         - port: "8080" # pod target port; Radicale Service maps 80 -> 8080
+    #           protocol: TCP
+    - toFQDNs:
+        - matchName: "${APP_DNS_RADICALE:=radicale}"
