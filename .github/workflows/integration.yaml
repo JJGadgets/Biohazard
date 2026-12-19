@@ -94,26 +94,13 @@ jobs:
           ensure_catalog # idempotent; the build step already prepared it
           server_start "$(network_for_workload)" 1 # sudo auto-handling included
           k() { kubectl --kubeconfig "$KUBECONFIG_FILE" "$@"; } # API helper
-          k create namespace canary >/dev/null 2>&1 || true # canary namespace
-          k create --validate=false -f - <<'CM1' >/dev/null 2>&1 || true # page for bisection-0
-          apiVersion: v1
-          kind: ConfigMap
-          metadata:
-            name: canary-www
-            namespace: canary
-          data:
-            index.html: "<html><body>integration-canary-ok</body></html>"
-          CM1
-          k create --validate=false -f - <<'CM2' >/dev/null 2>&1 || true # page for variant 5
-          apiVersion: v1
-          kind: ConfigMap
-          metadata:
-            name: bisection-www
-            namespace: canary
-          data:
-            index.html: "<html><body>bisection</body></html>"
-          CM2
           mkdir -p "$WORK_DIR/diag" # manifest dir
+          echo "== discovery evidence"
+          k get --raw /apis 2>&1 | head -c 300; echo # groups the server serves
+          k api-resources 2>&1 | grep -iE 'deploy|^NAME' | head -5 # deployments mapping
+          if ! k api-resources 2>&1 | grep -q deployments; then # discovery must list deployments
+            echo "DISCOVERY LACKS deployments.apps; any 404s below indict the server, not the manifests"
+          fi
           # apply_variant NAME FILE: create and classify the HTTP outcome
           apply_variant() {
             local name="$1" file="$2" rc=0 outcome # creation attempt
@@ -126,6 +113,31 @@ jobs:
             echo "variant=$name outcome=$outcome" # summary table row
             head -1 "$WORK_DIR/diag/$name.out" 2>/dev/null || true # first output line
           }
+          # Setup manifests, one file each; no stdin creates anywhere
+          cat >"$WORK_DIR/diag/cm-namespace.yaml" <<'NS'
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: canary
+          NS
+          cat >"$WORK_DIR/diag/cm-canary-www.yaml" <<'CW'
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: canary-www
+            namespace: canary
+          data:
+            index.html: "<html><body>integration-canary-ok</body></html>"
+          CW
+          cat >"$WORK_DIR/diag/cm-bisection-www.yaml" <<'BW'
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: bisection-www
+            namespace: canary
+          data:
+            index.html: "<html><body>bisection</body></html>"
+          BW
           # bisection-0: exact current canary spec, name changed (control; expect 500)
           cat >"$WORK_DIR/diag/bisection-0.yaml" <<'M0'
           apiVersion: apps/v1
@@ -329,14 +341,25 @@ jobs:
                     image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1
                     command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
           M6
-          echo "== bisection summary table"
-          apply_variant bisection-0 "$WORK_DIR/diag/bisection-0.yaml"
-          apply_variant bisection-1 "$WORK_DIR/diag/bisection-1.yaml"
-          apply_variant bisection-2 "$WORK_DIR/diag/bisection-2.yaml"
-          apply_variant bisection-3 "$WORK_DIR/diag/bisection-3.yaml"
-          apply_variant bisection-4 "$WORK_DIR/diag/bisection-4.yaml"
-          apply_variant bisection-5 "$WORK_DIR/diag/bisection-5.yaml"
-          apply_variant bisection-6 "$WORK_DIR/diag/bisection-6.yaml"
+          echo "== namespace create (visible; a failure skips the variants)"
+          ns_rc=0
+          k create --validate=false -f "$WORK_DIR/diag/cm-namespace.yaml" || ns_rc=$?
+          echo "namespace_create_rc=$ns_rc"
+          if ((ns_rc != 0)); then # a dead setup must not masquerade as data
+            echo "NAMESPACE CREATE FAILED; skipping all variants"
+          else
+            echo "== configmap creates (visible)"
+            k create --validate=false -f "$WORK_DIR/diag/cm-canary-www.yaml" || true # output stays visible
+            k create --validate=false -f "$WORK_DIR/diag/cm-bisection-www.yaml" || true # output stays visible
+            echo "== bisection summary table"
+            apply_variant bisection-0 "$WORK_DIR/diag/bisection-0.yaml"
+            apply_variant bisection-1 "$WORK_DIR/diag/bisection-1.yaml"
+            apply_variant bisection-2 "$WORK_DIR/diag/bisection-2.yaml"
+            apply_variant bisection-3 "$WORK_DIR/diag/bisection-3.yaml"
+            apply_variant bisection-4 "$WORK_DIR/diag/bisection-4.yaml"
+            apply_variant bisection-5 "$WORK_DIR/diag/bisection-5.yaml"
+            apply_variant bisection-6 "$WORK_DIR/diag/bisection-6.yaml"
+          fi
           echo "== server log tail (first 40 lines)"
           head -40 "$LOG_DIR/k8s-ir-$(network_for_workload).log" 2>/dev/null || true
       - name: Run integration tests
