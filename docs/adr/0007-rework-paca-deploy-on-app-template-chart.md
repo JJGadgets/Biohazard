@@ -1,4 +1,4 @@
-# ADR-0007: Rework the Paca Deployment onto the app-template Chart with PVC-Backed Object Storage
+# ADR-0007: Rework the Paca Deployment onto the app-template Chart
 
 ## Status
 
@@ -12,9 +12,11 @@ Accepted
 
 Repo owner (JJGadgets / jj) directed the rework; an agent implemented it per AGENTS.md. This record accompanies the implementation on the feat/paca-app branch (PR #9188, JJGadgets/Biohazard) and is documented here for traceability. Verbatim mandate: "/manager rebase the feat/paca-app PR branch onto the latest main branch, and based on the latest AGENTS.md and .agents/ files, update the paca app manifests accordingly. also switch to app-template chart since we seem to need a lot of patches to the chart for the things we want and we disable a lot of what the chart offers anyway. also wherever possible, stick to PVC data instead of S3."
 
+Follow-up direction (2026-12-19), verbatim: "sorry, change it to use Ceph RGW since native filesystem for storage backend isn't available anyways. then create a new PR for it." The follow-up reverses the PVC-first storage mandate: paca-api has no native filesystem storage backend, so the cluster-managed object storage (Ceph RGW) is preferred over adding a rustfs component. This record reflects the follow-up; every other decision is unchanged.
+
 ## Context
 
-ADR-0004 (2026-12-12) deployed Paca v0.22.3 to biohazard via its upstream Helm chart (oci://ghcr.io/paca-ai/charts/paca) with Ceph RGW S3 object storage (ObjectBucketClaim paca-s3, storage.provider=rustfs path-style trick), chart-owned PVCs without VolSync (plugins on CephFS file, valkey on file), and a chart-created paca-sandbox namespace without PSA labels. Its Follow-Ups section anticipated this change: "No follow-up ADR is expected unless the chart is replaced, the auth model changes, or the storage stack is reworked; any such change would amend or supersede this record via a new ADR." This rework replaces the chart and reworks the storage stack; the auth model is untouched.
+ADR-0004 (2026-12-12) deployed Paca v0.22.3 to biohazard via its upstream Helm chart (oci://ghcr.io/paca-ai/charts/paca) with Ceph RGW S3 object storage (ObjectBucketClaim paca-s3, storage.provider=rustfs path-style trick), chart-owned PVCs without VolSync (plugins on CephFS file, valkey on file), and a chart-created paca-sandbox namespace without PSA labels. Its Follow-Ups section anticipated this change: "No follow-up ADR is expected unless the chart is replaced, the auth model changes, or the storage stack is reworked; any such change would amend or supersede this record via a new ADR." This rework replaces the chart and reworks the storage stack; the auth model is untouched. A same-day owner follow-up (verbatim quote in Deciders) then reversed the storage half of the rework before merge: object storage stays on Ceph RGW.
 
 Facts verified against the repository and upstream v0.23.0 before deciding (see Links):
 
@@ -24,15 +26,15 @@ Facts verified against the repository and upstream v0.23.0 before deciding (see 
 4. Version: paca v0.23.0 is the latest release (published 2026-12-17, verified via the GitHub releases API). The diff vs 0.22.3 is purely additive: a new mcp component (chart value mcp.enabled defaults to false; image ghcr.io/paca-ai/paca-mcp), OAUTH_* env gated on it (config.go: "unreleased until it is complete. Configure via OAUTH_ENABLED"), and AGENT_EVENTS_STREAM_MAXLEN. No renames or removals; storage handling unchanged.
 5. Chart landscape: the canonical scaffold kube/templates/test/app/chart.yaml pins oci://ghcr.io/bjw-s-labs/helm/app-template tag 5.0.1, and six apps (stirling-pdf, lunar-ics, ai/deeptutor, mindwtr, sit-ics-go, minecraft) pin the same 5.0.1. Upstream's latest is 5.4.0; the 5.1.0–5.4.0 releases only bump the bundled common library (verified against the release notes).
 6. PR #9188 is unmerged, so the rework is greenfield: there is no live Paca deployment to migrate, and the storage switch needs no data migration.
-7. The upstream chart bundles rustfs 1.0.7 as a Chart.yaml dependency, and deploy/docker-compose.prod.yml runs rustfs/rustfs:1.0.7 with its main process as uid/gid 10001 — the exact image and UID this rework reuses for the PVC-backed storage component.
+7. The upstream chart bundles rustfs 1.0.7 as a Chart.yaml dependency, and deploy/docker-compose.prod.yml runs rustfs/rustfs:1.0.7 with its main process as uid/gid 10001 — the exact image and UID the rustfs-on-PVC option (rejected by the owner's follow-up) would have reused.
 
 ## Decision Drivers
 
-- Owner mandate: switch to the app-template chart; stick to PVC data instead of S3 wherever possible.
+- Owner mandate: switch to the app-template chart; stick to PVC data instead of S3 wherever possible — reversed for object storage by the owner's 2026-12-19 follow-up (verbatim quote in Deciders): Ceph RGW, because paca-api has no native filesystem storage backend.
 - Remove the JSON6902 postRenderers fragility (ADR-0004 negative consequence: chart upgrades can silently break label/env injection).
 - Repo standardization: match the canonical app-template scaffold (AGENTS.md rule 12) and pass the app-conformance checks.
-- Backup coverage: give app data a real backup path (VolSync, Restic → Cloudflare R2) and close ADR-0004's "RGW attachments unbacked" residual risk.
-- Security: PSA labels on every namespace from creation; no new privileged surface; single-source-of-truth storage credentials; Reloader-default secret rotation (rule 15).
+- Backup coverage: give the plugin state a real backup path (VolSync, Restic → Cloudflare R2). App data stays on RGW, whose redundancy is the accepted backup story (the follow-up's accepted tradeoff).
+- Security: PSA labels on every namespace from creation; no new privileged surface; OBC-generated storage credentials (no new 1Password fields); Reloader-default secret rotation (rule 15).
 - Minimal blast radius: reuse the existing VolSync and CNPG templates, change no core/shared-infra component, keep every choice reversible.
 - Supply chain: digest-pinned images, Renovate-trackable, and a backup trigger wired through VS_APP_CURRENT_VERSION.
 
@@ -47,8 +49,8 @@ Out of scope: the auth model (carried over unchanged), the dedicated CNPG cluste
 1. Keep the upstream paca chart (ADR-0004 status quo).
 2. Replace it with the repo-standard bjw-s app-template 5.0.1. **(Chosen.)**
 3. Fork or vendor the upstream chart and add extension points.
-4. App data on Ceph RGW via ObjectBucketClaim (ADR-0004 status quo).
-5. App data on rustfs 1.0.7 as an app-template controller on a VolSync-backed PVC. **(Chosen; RGW retained as a documented fallback.)**
+4. App data on Ceph RGW via ObjectBucketClaim (ADR-0004 status quo). **(Chosen — carried over by the owner's 2026-12-19 follow-up.)**
+5. App data on rustfs 1.0.7 as an app-template controller on a VolSync-backed PVC. **(Rejected by the owner's 2026-12-19 follow-up; see Pros and Cons.)**
 6. App data on a different S3-API server on a PVC (e.g. MinIO).
 7. Plugins PVC without VolSync (status quo) vs. a second VolSync Kustomization. **(Chosen: VolSync.)**
 8. Valkey as a StatefulSet with volumeClaimTemplates (chart shape) vs. a Deployment with an inline PVC. **(Chosen: Deployment.)**
@@ -56,7 +58,7 @@ Out of scope: the auth model (carried over unchanged), the dedicated CNPG cluste
 10. Keep the Caddy gateway controller, syncing its Caddyfile by hand from upstream. **(Chosen.)**
 11. Leave paca-sandbox chart-created without PSA labels (status quo).
 12. Make paca-sandbox a repo-owned Namespace with PSA baseline. **(Chosen.)**
-13. Storage keys generated by the ObjectBucketClaim (status quo) vs. 1Password fields shared by rustfs and api. **(Chosen: 1Password.)**
+13. Storage keys generated by the ObjectBucketClaim vs. 1Password fields shared by rustfs and api. **(Chosen: ObjectBucketClaim — the rustfs consumer is gone.)**
 14. Pin app-template 5.4.0 (upstream latest) vs. 5.0.1 (canonical scaffold). **(Chosen: 5.0.1.)**
 15. Stay on paca 0.22.3 vs. bump to 0.23.0. **(Chosen: 0.23.0.)**
 
@@ -64,13 +66,13 @@ Out of scope: the auth model (carried over unchanged), the dedicated CNPG cluste
 
 We rework the Paca deployment (PR #9188) with the following decisions:
 
-1. **Replace the upstream chart with bjw-s app-template 5.0.1.** Deploy Paca through oci://ghcr.io/bjw-s-labs/helm/app-template, tag 5.0.1 — the pin in the canonical scaffold kube/templates/test/app/chart.yaml — via an app-local OCIRepository + Flux HelmRelease, as six controllers (api, web, realtime, agent-runner, gateway, valkey) plus the new storage controller (decision 3). Rule-3 tension noted: upstream's latest app-template is 5.4.0, while the scaffold and six apps pin 5.0.1; AGENTS.md rule 12 makes the canonical template overruling, and the 5.1.0–5.4.0 releases are common-library bumps only, so moving the pin later is an independent low-risk chore rather than rework. Rejected: keeping the upstream chart (patch fragility, disabled components); forking the chart (rebase burden — ADR-0004 rejected the same).
+1. **Replace the upstream chart with bjw-s app-template 5.0.1.** Deploy Paca through oci://ghcr.io/bjw-s-labs/helm/app-template, tag 5.0.1 — the pin in the canonical scaffold kube/templates/test/app/chart.yaml — via an app-local OCIRepository + Flux HelmRelease, as six controllers (api, web, realtime, agent-runner, gateway, valkey). Rule-3 tension noted: upstream's latest app-template is 5.4.0, while the scaffold and six apps pin 5.0.1; AGENTS.md rule 12 makes the canonical template overruling, and the 5.1.0–5.4.0 releases are common-library bumps only, so moving the pin later is an independent low-risk chore rather than rework. Rejected: keeping the upstream chart (patch fragility, disabled components); forking the chart (rebase burden — ADR-0004 rejected the same).
 
 2. **Bump Paca 0.22.3 → 0.23.0, all five images digest-pinned.** v0.23.0 is the latest release (2026-12-17) and the diff vs 0.22.3 is purely additive (mcp component off by default, OAUTH_* env gated on it, AGENT_EVENTS_STREAM_MAXLEN; no renames or removals; storage handling unchanged). paca-api, paca-web, paca-realtime, paca-agent-runner, and paca-agent-server-goose are pinned at 0.23.0@sha256:... digests fetched live from ghcr via the Docker-Content-Digest method; the method was validated by reproducing all five existing 0.22.3 pins. The digest values live in the manifests, not here.
 
-3. **App data moves from RGW S3 to rustfs 1.0.7 on a VolSync-backed PVC.** paca-api has no non-S3 storage backend (Context fact 3), so the PVC-first mandate is implemented as "S3-API server on a PVC". Run rustfs 1.0.7 — docker.io/rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c, the exact image the upstream chart bundles as a dependency and docker-compose.prod.yml uses — as an app-template controller named "storage" (single replica), mounting a NEW VolSync-backed PVC paca-data: block (RBD, 3-replica) RWO 20Gi with uid/gid/fsGroup 10001 (the rustfs process UID per docker-compose.prod.yml), Restic → Cloudflare R2 backups via the repo VolSync template, VS_APP_CURRENT_VERSION set to the rustfs image ref as the backup trigger. paca-api talks S3 API path-style to paca-storage:9000 (STORAGE_PROVIDER=rustfs keeps ForcePathStyle on); the gateway's /storage/* proxy now targets paca-storage:9000. The ObjectBucketClaim paca-s3 is removed and the s3.home.arpa/store labels disappear from paca pods. Effect: app data (attachments/uploads) lives on a PVC with real backups — closing ADR-0004's "RGW attachments unbacked" residual risk. CNPG database backups KEEP using RGW barman-cloud via the core pg template (the cluster standard for DB backups; untouched). Documented fallback (reversible): if the owner rejects the extra rustfs component, keep RGW via the OBC instead — the rest of the rework is identical; the owner's explicit "stick to PVC data instead of S3 wherever possible" mandate is the justification for proceeding with rustfs-on-PVC as the default.
+3. **App data stays on Ceph RGW via the ObjectBucketClaim (ADR-0004 decision 3 CARRIED OVER).** The owner's 2026-12-19 follow-up reverses the PVC-first storage mandate: paca-api has no native filesystem storage backend (Context fact 3), so the cluster-managed object storage is preferred over adding a single-replica rustfs component. ObjectBucketClaim paca-s3 (storageClassName rgw-${CLUSTER_NAME}, bucketName paca) is restored exactly as in ADR-0004, and the api storage keys come from the OBC-generated credentials via the kubernetes-paca SecretStore exactly as in ADR-0004 (S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY data entries; template keys STORAGE_ACCESS_KEY_ID/STORAGE_SECRET_ACCESS_KEY). The simplification versus ADR-0004: the gateway STORAGE_UPSTREAM (rook-ceph-rgw-${CLUSTER_NAME}.rook-ceph.svc:6953) is a native app-template value instead of a postRenderers JSON6902 patch, and the s3.home.arpa/store=rgw-${CLUSTER_NAME} netpol opt-in labels are native pod labels (api, agent-runner, gateway). paca-api talks S3 path-style to the RGW endpoint (STORAGE_PROVIDER=rustfs keeps ForcePathStyle on; any value except "s3" selects path-style, which RGW needs). Accepted tradeoff: RGW attachments have no backup path beyond RGW's own redundancy — ADR-0004's residual risk returns; the plugins PVC remains VolSync-backed (decision 4). The rustfs-on-PVC option is REJECTED (Considered Options 5): it added a single-replica component whose restarts take attachments offline, for data the cluster already stores redundantly in RGW. CNPG database backups KEEP using RGW barman-cloud via the core pg template (the cluster standard for DB backups; untouched).
 
-4. **Plugins PVC becomes VolSync-backed.** PLUGINS_STORE=local on PVC paca-plugins (file CephFS RWX 5Gi), now also VolSync-backed through a second VolSync Kustomization ("paca-plugins-pvc") — the linkding two-KS precedent. ADR-0004's VolSync two-owner conflict was an artifact of chart-owned PVCs; app-template's persistence.existingClaim removes it (the VolSync template owns the claim, the app-template consumes it). Mounts: api writes the backend/frontend/mcp/skills subPaths; gateway reads frontend/mcp/skills read-only.
+4. **Plugins PVC becomes VolSync-backed.** PLUGINS_STORE=local on PVC paca-plugins (file CephFS RWX 5Gi), now also VolSync-backed through a dedicated VolSync Kustomization ("paca-plugins-pvc") — the linkding KS precedent. ADR-0004's VolSync two-owner conflict was an artifact of chart-owned PVCs; app-template's persistence.existingClaim removes it (the VolSync template owns the claim, the app-template consumes it). Mounts: api writes the backend/frontend/mcp/skills subPaths; gateway reads frontend/mcp/skills read-only.
 
 5. **Valkey becomes a Deployment with an inline PVC, not a StatefulSet.** app-template 5.0.1 renders volumeClaimTemplates but has no values path to mount VCT volumes into containers (verified against the chart during planning), so the chart's StatefulSet shape is not portable. PVC paca-valkey-data: block-2 (RBD, 2-replica) RWO 5Gi, labelled kustomize.toolkit.fluxcd.io/prune: Disabled, ephemeral (no VolSync — conversation data). valkey/valkey:8-alpine digest unchanged (still latest).
 
@@ -78,9 +80,9 @@ We rework the Paca deployment (PR #9188) with the following decisions:
 
 7. **paca-sandbox becomes a repo-owned Namespace with PSA baseline.** Second document in ns.yaml (the toolhive two-Namespace precedent), labelled PSA baseline/audit/warn with prune disabled — this FIXES ADR-0004's "chart creates paca-sandbox without PSA labels" gap. Goose sandbox images run as root by design, so baseline is the ceiling. The agent-runner RBAC (Role/RoleBinding in paca-sandbox, sandbox/rbac.yaml) is rendered by the paca-sandbox Kustomization because app-template cannot render cross-namespace Roles; the verb set matches the upstream chart role.yaml exactly: batch/jobs create/get/list/watch/delete; apps/deployments create/get/list/watch/patch/delete; persistentvolumeclaims create/get/list/watch/delete; services create/get/list/watch/patch/delete; pods get/list/watch; pods/log get; pods/exec create. dockerInSandbox=false stays (no privileged dind). The optional task k8s:race-ns-pod-security becomes obsolete.
 
-8. **Secrets: one composing ExternalSecret; storage keys move to 1Password.** paca-secrets keeps the 1Password item "paca - biohazard" fields (JWT_SECRET, ADMIN_PASSWORD, ENCRYPTION_KEY 64-hex, INTERNAL_API_KEY, VALKEY_PASSWORD) and the CNPG pg-paca-app composition (DATABASE_URL/REDIS_URL/POSTGRES_PASSWORD); the OBC S3 key sources are deleted. NEW 1Password fields SECRET_PACA_STORAGE_ACCESS_KEY_ID / SECRET_PACA_STORAGE_SECRET_ACCESS_KEY are consumed by BOTH rustfs (RUSTFS_ACCESS_KEY/RUSTFS_SECRET_KEY) and api (STORAGE_ACCESS_KEY_ID/STORAGE_SECRET_ACCESS_KEY) — a single source of truth. Reloader's cluster-wide autoReloadAll=true now handles rotation (ADR-0004's manual-rollout caveat was chart-checksum coupling; obsolete). No Reloader annotations (repo default, rule 15).
+8. **Secrets: one composing ExternalSecret; storage keys stay OBC-generated.** paca-secrets keeps the 1Password item "paca - biohazard" fields (JWT_SECRET, ADMIN_PASSWORD, ENCRYPTION_KEY 64-hex, INTERNAL_API_KEY, VALKEY_PASSWORD), the CNPG pg-paca-app composition (DATABASE_URL/REDIS_URL/POSTGRES_PASSWORD), and the OBC S3 key sources exactly as in ADR-0004: S3_ACCESS_KEY_ID/S3_SECRET_ACCESS_KEY read from the paca-s3 OBC-generated Secret via the kubernetes-paca SecretStore, composed into the template keys STORAGE_ACCESS_KEY_ID/STORAGE_SECRET_ACCESS_KEY. No new 1Password fields: the SECRET_PACA_STORAGE_ACCESS_KEY_ID/SECRET_PACA_STORAGE_SECRET_ACCESS_KEY fields the rustfs-on-PVC option needed do not exist. Reloader's cluster-wide autoReloadAll=true handles rotation (ADR-0004's manual-rollout caveat was chart-checksum coupling; obsolete). No Reloader annotations (repo default, rule 15).
 
-9. **All postRenderers are eliminated; native app-template values replace them.** Pod labels provide the netpol opt-ins: db.home.arpa/pg=pg-paca + authentik.home.arpa/oidc=allow + egress.home.arpa/github=allow (api); db.home.arpa/pg + egress.home.arpa/apiserver=allow (agent-runner); ingress.home.arpa/envoy-internal=allow (gateway). hostAliases for authentik, TZ, and automountServiceAccountToken/enableServiceLinks become native values. PSA stays baseline for ns paca (upstream images run as root; runAsNonRoot is not viable). The internal-only HTTPRoute paca on envoy-internal (sectionName internal) → paca-gateway:80 is unchanged; TLS ends at envoy; cookieSecure=true; trustedProxyHops=2.
+9. **All postRenderers are eliminated; native app-template values replace them.** Pod labels provide the netpol opt-ins: db.home.arpa/pg=pg-paca + s3.home.arpa/store=rgw-${CLUSTER_NAME} + authentik.home.arpa/oidc=allow + egress.home.arpa/github=allow (api); db.home.arpa/pg + s3.home.arpa/store=rgw-${CLUSTER_NAME} + egress.home.arpa/apiserver=allow (agent-runner); ingress.home.arpa/envoy-internal=allow + s3.home.arpa/store=rgw-${CLUSTER_NAME} (gateway). hostAliases for authentik, TZ, and automountServiceAccountToken/enableServiceLinks become native values. PSA stays baseline for ns paca (upstream images run as root; runAsNonRoot is not viable). The internal-only HTTPRoute paca on envoy-internal (sectionName internal) → paca-gateway:80 is unchanged; TLS ends at envoy; cookieSecure=true; trustedProxyHops=2.
 
 10. **Unchanged.** The dedicated CNPG cluster pg-paca (app-owned paca-db Kustomization, local-xfs, 3 replicas, 20Gi; the PHASE-1 bootstrap patch stays until the first base backup — separate follow-up); authentik native OIDC (runtime-registered; auth model unchanged); the vars.yaml provider; the master kustomization registration; the CNPG template and VolSync template themselves; no core/shared-infra changes.
 
@@ -89,48 +91,48 @@ We rework the Paca deployment (PR #9188) with the following decisions:
 This ADR amends and partially supersedes ADR-0004:
 
 - Supersedes decision 1 (chart choice): upstream chart → app-template 5.0.1.
-- Supersedes decision 3 (object storage): RGW via ObjectBucketClaim → rustfs on a VolSync-backed PVC; the OBC is removed (documented RGW fallback retained).
-- Supersedes decision 4 (PVCs): chart-owned PVCs without VolSync → VolSync-backed paca-data and paca-plugins; valkey moves from chart StatefulSet to app-template Deployment.
+- Carries over decision 3 (object storage): Ceph RGW via ObjectBucketClaim stays — NOT superseded. Simplified versus ADR-0004: the gateway STORAGE_UPSTREAM is a native app-template value instead of a postRenderers patch, and the s3.home.arpa/store opt-in labels are native pod labels. The api storage keys come from the OBC-generated credentials via the kubernetes-paca SecretStore exactly as in ADR-0004.
+- Supersedes decision 4 (PVCs): chart-owned PVCs without VolSync → VolSync-backed paca-plugins only; valkey moves from chart StatefulSet to app-template Deployment. No paca-data PVC exists: app data stays on RGW (decision 3 carried over).
 - Supersedes decision 6 (postRenderers JSON6902 patching): native app-template values.
 - Supersedes the sandbox half of decision 7: chart-created paca-sandbox without PSA → repo-owned Namespace with baseline PSA (the baseline level for ns paca itself carries over).
-- Amends the storage-keys half of decision 8: OBC-generated S3 keys → 1Password fields shared by rustfs and api (the composing-ExternalSecret pattern carries over, minus the OBC source).
+- Carries over the storage-keys half of decision 8: OBC-generated S3 keys via the kubernetes-paca SecretStore, composed by the ExternalSecret exactly as in ADR-0004 (no new 1Password fields; the composing-ExternalSecret pattern is unchanged).
 - Carries over unchanged: decisions 2/5 (dedicated CNPG cluster pg-paca), decision 5/9 (native OIDC against authentik, runtime-registered), decision 9/13 (internal-only ingress via envoy-internal).
 
 ADR-0004 remains immutable as the historical record; its Follow-Ups anticipated exactly this trigger ("No follow-up ADR is expected unless the chart is replaced ... or the storage stack is reworked"). Where this ADR and ADR-0004 appear to conflict, this ADR governs.
 
 ## Rationale
 
-- The owner's two mandates (app-template; PVC over S3) are the decision's origin; everything else follows from them plus the repo's standing constraints.
+- The owner's mandates (app-template; storage per the 2026-12-19 follow-up: Ceph RGW because paca-api has no native filesystem storage backend) are the decision's origin; everything else follows from them plus the repo's standing constraints.
 - app-template removes the entire patch surface that made ADR-0004 fragile: labels, hostAliases, TZ, and the hardening defaults become native values, and the chart the scaffold already standardizes on is Renovate-tracked like every other app. The 5.0.1 pin follows rule 12 (canonical template overruling) rather than rule 3 (latest); the gap is narrow (5.1.0–5.4.0 are common-library bumps) and closing it later is an independent chore.
-- rustfs-on-PVC is the only way to satisfy "PVC data instead of S3" for app data, because paca-api's storage layer has exactly one backend implementation (S3Client) and unconditional credential requirements. Reusing the image upstream itself bundles (1.0.7, uid/gid 10001) keeps parity with the upstream-supported configuration and its docker-compose reference behavior.
-- VolSync on both PVCs closes the backup gap ADR-0004 documented; the two-owner conflict that blocked VolSync under the chart disappears because app-template consumes existingClaim instead of creating PVCs.
+- The follow-up storage decision is the owner's call and the safer engineering one: paca-api's storage layer has exactly one backend implementation (S3Client) with unconditional credential requirements, so "PVC data instead of S3" could only mean an extra S3-API server on a PVC — a single-replica component whose restarts take attachments offline. The cluster already runs RGW as its object-storage standard (rook-ceph; the OBC pattern is proven by ADR-0004 and the pg-paca barman-cloud backups), so reusing it adds no component, no image, and no new supply-chain surface.
+- VolSync on the plugins PVC closes that part of the backup gap ADR-0004 documented; the two-owner conflict that blocked VolSync under the chart disappears because app-template consumes existingClaim instead of creating PVCs. App data stays on RGW, whose redundancy is the accepted backup story (the ADR-0004 residual risk returns by owner decision).
 - Retaining the Caddy gateway is forced by routing features the Gateway API cannot express (prefix-strip, mid-path WebSocket wildcards, Host rewrite for SigV4, internal bundle service, body-limit exemption); copying the Caddyfile verbatim from the pinned upstream tag keeps the routing behavior identical to what ADR-0004 validated.
 - A repo-created paca-sandbox with baseline PSA is strictly better than the chart-created namespace (no enforcement, race-task workaround) and costs one Namespace document plus a Role/RoleBinding with the upstream-verified verb set.
-- 1Password-held storage keys give rustfs and api one source of truth (the OBC could only serve one consumer cleanly) and let Reloader's cluster default handle rotation without annotations.
+- OBC-generated storage keys need no owner-managed fields at all: the api is the only consumer, the ExternalSecret composition pattern from ADR-0004 covers it, and Reloader's cluster default handles rotation without annotations.
 - The version bump is safe because 0.23.0's diff is purely additive and PR #9188 is unmerged, so no migration exists to complicate it.
 
 ## Consequences
 
 Positive:
 
-- App data (attachments/uploads) lives on a PVC with real VolSync backups (Restic → Cloudflare R2, scheduled plus an on-image-update trigger keyed to the rustfs image ref) — ADR-0004's "RGW attachments unbacked" residual risk is closed.
-- No more JSON6902 postRenderers: netpol labels, hostAliases, TZ, and the hardening defaults are native app-template values, so chart upgrades cannot silently break them.
+- No extra component: app data stays on the cluster's object-storage standard (Ceph RGW); the OBC pattern is proven (ADR-0004; the pg-paca barman-cloud backups). The storage change adds no images, PVCs, controllers, or Kustomizations.
+- No more JSON6902 postRenderers: netpol labels (including s3.home.arpa/store), hostAliases, TZ, and the hardening defaults are native app-template values, so chart upgrades cannot silently break them.
 - paca-sandbox has PSA baseline labels from creation; the k8s:race-ns-pod-security workaround is obsolete.
 - Paca now matches the canonical app-template scaffold (rule 12) and the app-conformance checks; the repo maintains one chart shape instead of two.
-- Storage credentials are single-source-of-truth in 1Password and rotate automatically via Reloader's cluster default.
-- No paca pod needs RGW egress; the s3.home.arpa/store labels are gone, shrinking the netpol opt-in surface.
+- Storage credentials are generated in-cluster by the OBC and compose through the existing ExternalSecret; rotation rides Reloader's cluster default, with no new 1Password fields.
+- The plugins PVC keeps real VolSync backups (Restic → Cloudflare R2, scheduled plus an on-image-update trigger keyed to the paca-api image ref).
 
 Negative:
 
-- One extra single-replica component (rustfs): attachments/uploads are briefly unavailable during its restarts, and the app-data plane is not HA (the data is backed up, but the service is a single replica).
-- The app-template rewrite means the repo now owns the six-component lifecycle (api, web, realtime, agent-runner, gateway, valkey) plus storage — including Caddyfile sync-by-hand from upstream on every version bump (upstream itself hand-syncs files/Caddyfile from deploy/caddy/Caddyfile; that burden transfers to this repo).
+- RGW attachments have no backup path beyond RGW's own redundancy — ADR-0004's residual risk returns (accepted by the owner's 2026-12-19 direction).
+- The app-template rewrite means the repo now owns the six-component lifecycle (api, web, realtime, agent-runner, gateway, valkey) — including Caddyfile sync-by-hand from upstream on every version bump (upstream itself hand-syncs files/Caddyfile from deploy/caddy/Caddyfile; that burden transfers to this repo).
 - Rule-3 tension: the pin is 5.0.1 while upstream's latest is 5.4.0; the canonical scaffold justifies it, but a future reader may ask why the repo lags the chart.
 - Greenfield-only benefit: PR #9188 is unmerged, so no live migration, rollback, or restore path is exercised by this change; reversibility is theoretical until the first deployment.
 - sslmode=require without CA pinning carries over from ADR-0004 (unchanged).
 
 Neutral or operational:
 
-- Out-of-band prerequisite delta: add SECRET_PACA_STORAGE_ACCESS_KEY_ID and SECRET_PACA_STORAGE_SECRET_ACCESS_KEY to the 1Password item "paca - biohazard" before the first deploy.
+- Out-of-band prerequisite delta: none for storage — the 1Password item "paca - biohazard" keeps the original five SECRET_PACA_* fields (the SECRET_PACA_STORAGE_* fields the rustfs option needed do not exist); pre-merge, confirm the bucket name "paca" is free on RGW.
 - The mcp component ships off by default; enabling it later requires trusted HTTPS (OAUTH_* gating) plus OAUTH_HMAC_SECRET — a future decision, not this one.
 - PHASE-2 CNPG follow-up unchanged: remove the bootstrap patch after the first base backup lands in the pg-paca bucket.
 - The sandbox netpol and vars wiring are unchanged; only the sandbox RBAC moves from chart to repo.
@@ -157,15 +159,15 @@ Neutral or operational:
 
 ### 4. App data on Ceph RGW via ObjectBucketClaim (ADR-0004 status quo)
 
-- Pros: zero new components; cluster-standard object storage; bucket credentials generated in-cluster.
-- Cons: contradicts the PVC-first mandate; attachments stay outside VolSync backup coverage; requires the s3.home.arpa/store egress labels and the provider=rustfs path-style trick.
-- Rejected as default: the owner's mandate. Retained as the documented fallback if rustfs is rejected.
+- Pros: zero new components; the cluster's object-storage standard; bucket credentials generated in-cluster; the pattern is proven by ADR-0004 and the pg-paca barman-cloud backups.
+- Cons: attachments stay outside VolSync backup coverage (beyond RGW redundancy); requires the s3.home.arpa/store egress labels and the provider=rustfs path-style trick.
+- Chosen: the owner's 2026-12-19 follow-up — paca-api has no native filesystem storage backend, so cluster-managed object storage beats adding a single-replica rustfs component.
 
-### 5. rustfs 1.0.7 on a VolSync-backed PVC (chosen)
+### 5. rustfs 1.0.7 on a VolSync-backed PVC (rejected by the 2026-12-19 follow-up)
 
-- Pros: satisfies "PVC data instead of S3" (paca-api's only backend is S3-API, so an S3-API server on a PVC is the maximal move); real Restic → R2 backups of app data; reuses the exact image upstream bundles and compose runs (1.0.7, uid/gid 10001); VS_APP_CURRENT_VERSION backup trigger wired per storage.md.
-- Cons: one extra single-replica component; attachments briefly unavailable during restarts; the "S3" surface now runs in-cluster instead of in RGW.
-- Chosen: the only option that satisfies the mandate with backups.
+- Pros: real Restic → R2 backups of app data; reuses the exact image upstream bundles and compose runs (1.0.7, uid/gid 10001); VS_APP_CURRENT_VERSION backup trigger wired per storage.md; the maximal move for "PVC data instead of S3" (paca-api's only backend is S3-API, so an S3-API server on a PVC is it).
+- Cons: one extra single-replica component; attachments briefly unavailable during restarts; a new supply-chain image to vet and track.
+- Rejected: the owner determined that, since paca-api has no native filesystem storage backend, the cluster-managed object storage (RGW) is preferred over adding a single-replica rustfs component. Accepted tradeoff: RGW attachments unbacked beyond RGW redundancy — the ADR-0004 residual risk returns; the plugins PVC remains VolSync-backed.
 
 ### 6. A different S3-API server on a PVC (e.g. MinIO)
 
@@ -211,9 +213,9 @@ Neutral or operational:
 
 ### 13. Storage keys: OBC-generated vs. 1Password
 
-- Pros (OBC): generated in-cluster. Cons: serves only the api consumer cleanly; duplicates for rustfs; rotation still needs a rollout story.
-- Pros (1Password): one source of truth for rustfs + api; Reloader default handles rotation.
-- Chosen: 1Password fields SECRET_PACA_STORAGE_ACCESS_KEY_ID / SECRET_PACA_STORAGE_SECRET_ACCESS_KEY.
+- Pros (OBC): generated in-cluster; zero owner-managed fields; the ExternalSecret composition pattern is proven by ADR-0004; rotation rides Reloader's cluster default. Cons: none material — the api is the only consumer.
+- Pros (1Password): would give rustfs and api one source of truth. Cons: two new fields for a component that no longer exists.
+- Chosen: ObjectBucketClaim-generated keys (the rustfs consumer that motivated the 1Password option is gone).
 
 ### 14. app-template 5.4.0 vs. 5.0.1
 
@@ -262,11 +264,11 @@ Related ADRs:
 ## Follow-Ups
 
 - Implementation tracking lives outside this ADR (manifests under kube/deploy/apps/paca/ plus the out-of-band prerequisites).
-- Out-of-band prerequisite delta: add SECRET_PACA_STORAGE_ACCESS_KEY_ID and SECRET_PACA_STORAGE_SECRET_ACCESS_KEY to the 1Password item "paca - biohazard" before the first deploy.
+- Pre-merge: confirm the bucket name "paca" is free on RGW (the ObjectBucketClaim cannot bind on a taken name); anonymous ghcr.io/paca-ai pulls must work.
 - PHASE-2 CNPG bootstrap follow-up (carried over from ADR-0004): remove the bootstrap.recovery/externalClusters patch in a commit after the first base backup lands in the pg-paca bucket (arms self-healing).
 - Core pg template NAS-dump pguser fix (out of scope): the template's nightly pg_dump CronJob reads pguser credentials dedicated clusters never create (identical for pg-authentik); fixing it is a separate change.
 - Runtime SSO registration in the Paca admin UI after first boot (carried over; auth model unchanged).
-- Record the api image's "app" user uid/gid after first boot and align PVC ownership if needed (rustfs runs as 10001 per docker-compose.prod.yml; the api side is unverified until first boot).
+- Record the api image's "app" user uid/gid after first boot and align the paca-plugins PVC ownership if needed (the api side is unverified until first boot).
 - Upstream issue suggestions from ADR-0004 (pod-label extension point, STORAGE_UPSTREAM wiring, sandbox-namespace guard) are now moot for this deployment — the chart is replaced; the Caddyfile sync-by-hand burden is repo-owned instead.
 - The optional task k8s:race-ns-pod-security is obsolete (paca-sandbox is repo-created with PSA baseline).
 - Render review of the reworked manifests through the konflate CI pipeline (the flux-local → konflate migration record is docs/adr/0004-migrate-flux-local-ci-to-konflate.md).

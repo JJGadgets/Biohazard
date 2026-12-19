@@ -17,7 +17,6 @@ spec:
     - name: crds
       namespace: flux-system
     - name: paca-db
-    - name: paca-pvc
     - name: paca-plugins-pvc
   healthChecks:
     - apiVersion: helm.toolkit.fluxcd.io/v2
@@ -67,49 +66,6 @@ spec:
       target:
         group: postgresql.cnpg.io
         kind: Cluster
----
-apiVersion: kustomize.toolkit.fluxcd.io/v1
-kind: Kustomization
-metadata:
-  name: paca-pvc
-  namespace: &ns paca
-  labels: &l
-    app.kubernetes.io/name: paca
-    pvc.home.arpa/volsync: "true"
-spec:
-  targetNamespace: *ns
-  commonMetadata:
-    labels: *l
-  path: ./kube/deploy/core/storage/volsync/template
-  dependsOn:
-    - name: crds
-      namespace: flux-system
-  postBuild:
-    substitute:
-      PVC: &pvc "paca-data" # rustfs object data; RWO block PVC
-      SIZE: "20Gi"
-      SC: &sc "block"
-      SNAP: *sc
-      ACCESSMODE: &am "ReadWriteOnce"
-      SNAP_ACCESSMODE: *am
-      VS_APP_CURRENT_VERSION: "docker.io/rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c" # per-update backup trigger
-      RUID: &uid "10001" # rustfs image user
-      RGID: *uid
-      RFSG: *uid
-  healthChecks:
-    - apiVersion: v1
-      kind: PersistentVolumeClaim
-      name: *pvc
-      namespace: *ns
-    - apiVersion: volsync.backube/v1alpha1
-      kind: ReplicationSource
-      name: "paca-data-r2-updates-restic"
-      namespace: *ns
-  healthCheckExprs:
-    - apiVersion: volsync.backube/v1alpha1
-      kind: ReplicationSource
-      current: status.latestMoverStatus.result == "Successful"
-      failed: status.latestMoverStatus.result == "Failed"
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

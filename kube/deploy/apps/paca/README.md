@@ -3,7 +3,7 @@
 Internal-only AI-native project management tool. Deployed through the repo-standard
 bjw-s app-template chart (oci://ghcr.io/bjw-s-labs/helm/app-template, tag 5.0.1,
 digest-pinned images) via an app-local OCIRepository + Flux HelmRelease. See
-docs/adr/0007-rework-paca-deploy-on-app-template-with-pvc-storage.md for the full
+docs/adr/0007-rework-paca-deploy-on-app-template-chart.md for the full
 decision record.
 
 ## Architecture
@@ -16,7 +16,6 @@ decision record.
 | paca-agent-runner | AI agent executor (:8080), creates goose sandbox pods |
 | paca-gateway | Caddy reverse proxy (:80 public, :8080 internal plugin bundles) |
 | paca-valkey | Valkey Deployment (:6379), session/pub-sub data |
-| paca-storage | rustfs 1.0.7 S3-API server (:9000) on a PVC; holds all app object data |
 | paca-sandbox | Repo-owned namespace; one goose serve pod (:3284) per conversation |
 
 - **Database**: dedicated CNPG cluster pg-paca (3 replicas, local-xfs, 20Gi),
@@ -27,17 +26,18 @@ decision record.
   The template's NAS pg_dump CronJob renders, but its Pod fails until the core
   template is fixed (it reads pguser credentials that dedicated clusters never
   create — identical for pg-authentik); that template fix is a follow-up.
-- **Object storage**: rustfs 1.0.7 (the image the upstream chart bundles) runs as
-  the paca-storage controller on a VolSync-backed PVC (paca-data). paca-api has no
-  non-S3 storage backend, so "PVC data instead of S3" is realised as an S3-API
-  server on a PVC. The API talks S3 path-style to paca-storage:9000
-  (STORAGE_PROVIDER=rustfs keeps ForcePathStyle on). The Ceph RGW ObjectBucketClaim
-  is removed; no paca pod needs RGW egress.
-- **PVCs**: paca-data (block, RWO, 20Gi, VolSync-backed) holds rustfs object data;
-  paca-plugins (file, RWX, 5Gi, VolSync-backed) holds installed plugin state, which
-  the api writes and the gateway reads; paca-valkey-data (block-2, RWO, 5Gi) is
-  ephemeral Valkey session/event data and is not backed up. The two VolSync-backed
-  PVCs come from the paca-pvc and paca-plugins-pvc Kustomizations.
+- **Object storage**: Ceph RGW through ObjectBucketClaim paca-s3 (SC
+  rgw-biohazard, bucket paca). paca-api has no non-S3 storage backend, so the API
+  talks S3 path-style to rook-ceph-rgw-biohazard.rook-ceph.svc:6953
+  (STORAGE_PROVIDER=rustfs keeps ForcePathStyle on: any provider value except
+  "s3" makes the API use path-style, which RGW needs). The gateway
+  STORAGE_UPSTREAM is a native app-template value now, so no postRenderers patch
+  is needed for it.
+- **PVCs**: paca-plugins (file, RWX, 5Gi, VolSync-backed) holds installed plugin
+  state, which the api writes and the gateway reads; paca-valkey-data (block-2,
+  RWO, 5Gi) is ephemeral Valkey session/event data and is not backed up. The
+  plugins PVC comes from the paca-plugins-pvc Kustomization; there is no
+  paca-data PVC — app object data lives in the RGW bucket.
 - **Auth**: native OIDC against authentik, registered at runtime in the Paca
   admin UI. The provider config is stored encrypted in the DB (ENCRYPTION_KEY).
   No envoy forward-auth: Paca keeps its own sessions, and extAuth would break
@@ -47,16 +47,18 @@ decision record.
   HTTP behind it (SITE_ADDRESS ":80"); cookieSecure=true; trustedProxyHops=2
   (envoy + Caddy each append XFF). WebSockets pass through (internal
   BackendTrafficPolicy requestTimeout 0s).
-- **Storage public path**: the API signs presigned URLs against paca-storage:9000
-  (path-style) and rewrites the host to https://<APP_DNS_PACA>/storage. The
-  gateway Caddyfile proxies /storage/* to STORAGE_UPSTREAM with header_up Host
-  STORAGE_UPSTREAM, so the SigV4 host stays valid.
+- **Storage public path**: the API signs presigned URLs against
+  http://rook-ceph-rgw-biohazard.rook-ceph.svc:6953 (path-style) and rewrites
+  the host to https://<APP_DNS_PACA>/storage. The gateway Caddyfile proxies
+  /storage/* to STORAGE_UPSTREAM with header_up Host STORAGE_UPSTREAM, so the
+  SigV4 host stays valid.
 - **Network policies**: app-local CNPs give default-deny in paca (paca pods only)
   and paca-sandbox (all pods). Pod labels opt into shared paths:
-  db.home.arpa/pg=pg-paca (api, agent-runner), authentik.home.arpa/oidc=allow
-  (api), egress.home.arpa/github=allow (api), egress.home.arpa/apiserver=allow
-  (agent-runner), ingress.home.arpa/envoy-internal=allow (gateway). The old
-  s3.home.arpa/store label is gone with RGW. No core netpol is touched.
+  db.home.arpa/pg=pg-paca (api, agent-runner), s3.home.arpa/store=rgw-biohazard
+  (api, agent-runner, gateway — opts the pods into the rook-ceph RGW netpol),
+  authentik.home.arpa/oidc=allow (api), egress.home.arpa/github=allow (api),
+  egress.home.arpa/apiserver=allow (agent-runner),
+  ingress.home.arpa/envoy-internal=allow (gateway). No core netpol is touched.
 - **PSA**: both paca and paca-sandbox enforce baseline and are repo-owned (ns.yaml),
   so the labels apply from creation. Upstream images run as root (the api entrypoint
   chowns plugin dirs, Caddy, agent-runner, goose), so baseline is the strictest
@@ -76,10 +78,9 @@ decision record.
      secrets and LLM API keys at rest)
    - SECRET_PACA_INTERNAL_API_KEY (api <-> agent-runner shared key)
    - SECRET_PACA_VALKEY_PASSWORD (alphanumeric only; it goes raw into REDIS_URL)
-   - SECRET_PACA_STORAGE_ACCESS_KEY_ID and SECRET_PACA_STORAGE_SECRET_ACCESS_KEY
-     (the rustfs and api storage credentials; one source of truth for both)
    Later, after the authentik provider exists, also add AUTHENTIK_CLIENT_ID
-   and AUTHENTIK_CLIENT_SECRET to the same item.
+   and AUTHENTIK_CLIENT_SECRET to the same item. Storage credentials are not
+   1Password fields: the ObjectBucketClaim generates them in-cluster.
 3. **authentik**: create an OAuth2/OpenID Connect provider and application for
    Paca. Confidential client, RS256, PKCE S256, scopes openid profile email,
    groups claim. Redirect URI: {publicUrl}/api/v1/auth/sso/{slug}/callback
@@ -94,9 +95,9 @@ decision record.
    - PHASE-2 (follow-up commit): after the first base backup lands in the
      pg-paca bucket (daily ScheduledBackup at midnight, or trigger one with
      kubectl cnpg backup), remove the PHASE-1 patch to arm self-healing.
-5. **Pre-merge checks**: anonymous pulls of the ghcr.io/paca-ai images must
-   work. The app-data bucket is now in-cluster (rustfs), so no RGW bucket is
-   needed for it; the CNPG pg-paca bucket is still used for database backups.
+5. **Pre-merge checks**: bucket name "paca" must be free on RGW; anonymous
+   pulls of the ghcr.io/paca-ai images must work. The CNPG pg-paca bucket is
+   still used for database backups.
 6. **Sandbox egress residual check**: confirm the 1Password-resolved pod and
    service CIDRs (IP_POD_CIDR_*) and the internal LB CIDR (IP_LB_INTERNAL_CIDR)
    sit inside RFC1918, because sandbox egress blocks only RFC1918 plus
@@ -126,9 +127,9 @@ That is a future decision, not part of this deployment.
 
 ## Residual risks
 
-- rustfs runs as a single replica, so attachments/uploads are briefly unavailable
-  during its restarts; the data is backed up, but the service is not highly
-  available.
+- RGW attachments have no backup path beyond RGW's own redundancy (the
+  ADR-0004 residual risk, accepted again by the 2026-12-19 owner direction);
+  only the plugins PVC gets VolSync backups.
 - Upstream images run as root, so gvisor/kata and runAsNonRoot are not viable;
   PSA baseline is the floor for paca and paca-sandbox.
 - DATABASE_URL uses sslmode=require without CA pinning (the chart has no volume
@@ -145,9 +146,13 @@ That is a future decision, not part of this deployment.
 - Confirm the paca-db Kustomization rendered Cluster pg-paca without
   bootstrap/externalClusters (PHASE-1) and that the Cluster reaches healthy
   state.
-- Confirm the paca-pvc and paca-plugins-pvc Kustomizations rendered PVC paca-data
-  and paca-plugins plus their ReplicationDestination/ReplicationSource, and that
-  the first Restic backup to R2 succeeds.
+- Confirm the ObjectBucketClaim paca-s3 reaches Bound phase and the paca bucket
+  exists on RGW.
+- Confirm the paca-plugins-pvc Kustomization rendered PVC paca-plugins plus its
+  ReplicationDestination/ReplicationSource, and that the first Restic backup to
+  R2 succeeds.
+- Confirm paca-api serves /api/healthz and that an object upload and download
+  through /storage/* via the paca-gateway succeed.
 - Confirm paca-secrets exists in ns paca with the expected keys (JWT_SECRET,
   ADMIN_PASSWORD, ENCRYPTION_KEY, INTERNAL_API_KEY, VALKEY_PASSWORD,
   DATABASE_URL, REDIS_URL, STORAGE_ACCESS_KEY_ID, STORAGE_SECRET_ACCESS_KEY).
