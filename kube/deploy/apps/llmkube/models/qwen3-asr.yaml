@@ -47,7 +47,7 @@ spec:
   modelRef: qwen3-asr-1.7b
   runtime: generic # sglang-omni has its own CLI; the typed sglang runtime cannot express it.
   stageModel: true # Inject LLMKUBE_MODEL_PATH and LLMKUBE_MODEL_DIR.
-  image: ghcr.io/jjgadgets/sglang-omni:v0.3.0@sha256:0000000000000000000000000000000000000000000000000000000000000000 # PLACEHOLDER: build in the containers repo; replace with the built digest.
+  image: ghcr.io/jjgadgets/sglang-omni:0.3.0@sha256:9ce79edacf9c4e54321e4714eccc635d220e608303b1a4b68c6f60c4b58f2da9 # Pinned sglang-omni v0.3.0 build; Renovate bumps the digest.
   replicas: 1
   nodeSelector:
     kubernetes.io/hostname: sinon # The model cache PVC is local to sinon.

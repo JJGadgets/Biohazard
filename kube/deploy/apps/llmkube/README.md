@@ -172,11 +172,11 @@ Tesla T4 on `sinon` and serves Qwen3-ASR-1.7B. The serving image is a custom
 digest-pinned build made in the containers repo: it installs sglang-omni at
 commit `178efb5ce091213cf11bd41a21aa1daebbe8876d` (tag `v0.3.0`) into the
 official image's `/opt/sglang` venv at build time, then removes the base
-image's unpinned auto-clone entrypoint. The manifest carries an all-zeros
-placeholder digest until the owner builds the image: build
-`ghcr.io/jjgadgets/sglang-omni:v0.3.0` in the containers repo, then replace
-the digest in `models/qwen3-asr.yaml`. The pod stays in `ImagePullBackOff`
-until then, by design.
+image's unpinned auto-clone entrypoint. The containers repo built the image
+and pushed it as `ghcr.io/jjgadgets/sglang-omni` tag `0.3.0`. The manifest
+pins the built image at digest
+`sha256:9ce79edacf9c4e54321e4714eccc635d220e608303b1a4b68c6f60c4b58f2da9`.
+Renovate bumps the digest.
 
 The service exposes its surfaces on port 8000. The realtime WebSocket
 `/v1/realtime?intent=transcription` streams transcriptions of mono 16 kHz
