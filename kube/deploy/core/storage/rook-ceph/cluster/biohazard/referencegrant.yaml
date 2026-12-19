@@ -1,0 +1,15 @@
+---
+# Authorizes the paca HTTPRoute in ns paca to reference the RGW Service cross-namespace (ADR-0008 decision 3).
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: paca-storage
+  namespace: rook-ceph
+spec:
+  from:
+    - group: ""
+      kind: HTTPRoute
+      namespace: paca
+  to:
+    - group: ""
+      kind: Service

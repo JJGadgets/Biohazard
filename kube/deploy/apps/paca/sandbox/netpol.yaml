@@ -34,13 +34,10 @@ spec:
               protocol: TCP
             - port: "443"
               protocol: TCP
-    # api callbacks and plugin bundles; DNS needs no rule (cluster default CCNP)
+    # api callbacks; DNS needs no rule (cluster default CCNP)
     - toServices:
         - k8sService:
             serviceName: paca-api
-            namespace: paca
-        - k8sService:
-            serviceName: paca-gateway
             namespace: paca
       toPorts:
         - ports:

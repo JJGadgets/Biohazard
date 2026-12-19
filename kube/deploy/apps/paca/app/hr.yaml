@@ -14,7 +14,7 @@ spec:
   values:
     global:
       nameOverride: paca # keeps the app.kubernetes.io/name pod label paca so the app netpol endpointSelector matches
-      fullnameOverride: paca # resource names stay paca-api, paca-web, ... as the Caddyfile, URLs and secrets reference them
+      fullnameOverride: paca # resource names stay paca-api, paca-web, ... as the URLs and secrets reference them
     controllers:
       api:
         type: deployment
@@ -26,24 +26,32 @@ spec:
             s3.home.arpa/store: rgw-${CLUSTER_NAME} # egress to the Ceph RGW object store
             authentik.home.arpa/oidc: allow # egress to authentik for SSO
             egress.home.arpa/github: allow # egress for plugin fetch and git webhooks
+            ingress.home.arpa/envoy-internal: allow # the envoy-internal HTTPRoute reaches the api through this label
+          securityContext: # rootless api; uid 100/gid 101 verified from the image /etc/passwd (app:x:100:101); fsGroupChangePolicy Always does the plugin-dir chowns
+            runAsNonRoot: true
+            runAsUser: 100
+            runAsGroup: 101
+            fsGroup: 101
+            fsGroupChangePolicy: Always
         containers:
           app:
             image:
               repository: ghcr.io/paca-ai/paca-api
               tag: "0.23.0@sha256:3bf3e515d545769f690000debd30cd049bc0a1c9a3a09ff558bb68aa9a00f39c"
+            command: ["/app/api"] # bypasses the entrypoint chown and su-exec phase; argv parity with the image CMD ./api
             env:
               TZ: "${CONFIG_TZ}"
               ENV: production
               PORT: "8080"
               SANDBOX_DOCKER_IN_SANDBOX: "false" # avoids privileged docker:dind sidecars in the sandbox namespace
               STORAGE_PROVIDER: rustfs # any value except "s3" makes the API use path-style SigV4, which RGW needs
-              STORAGE_ENDPOINT: rook-ceph-rgw-${CLUSTER_NAME}.rook-ceph.svc:6953
+              STORAGE_ENDPOINT: rook-ceph-rgw-${CLUSTER_NAME}.rook-ceph.svc.cluster.local:6953 # keep in sync with the paca-storage HTTPRouteFilter host substitution; SigV4 signs the ported host
               STORAGE_PUBLIC_URL: "https://${APP_DNS_PACA}/storage"
               STORAGE_REGION: us-east-1
               STORAGE_BUCKET: paca
               STORAGE_USE_SSL: "false"
               PUBLIC_URL: "https://${APP_DNS_PACA}"
-              TRUSTED_PROXY_HOPS: "2" # envoy-internal and gateway Caddy each append X-Forwarded-For
+              TRUSTED_PROXY_HOPS: "1" # only envoy-internal appends X-Forwarded-For now that the gateway is gone
               COOKIE_SECURE: "true" # TLS ends at envoy-internal
               ADMIN_USERNAME: admin
               JWT_ACCESS_TTL: 15m
@@ -51,14 +59,14 @@ spec:
               JWT_REFRESH_SESSION_TTL: 24h
               AUTH_RATE_LIMIT_PER_MINUTE: "20"
               PLUGINS_STORE: local
-              PLUGINS_WASM_DIR: /plugins
-              PLUGINS_FRONTEND_DIR: /plugins-frontend
-              PLUGINS_MCP_DIR: /plugins-mcp
-              PLUGINS_SKILLS_DIR: /plugins-skills
+              PLUGINS_WASM_DIR: /paca-plugins/backend # whole-PVC mount; the api MkdirAll's the subdirs itself
+              PLUGINS_FRONTEND_DIR: /paca-plugins/frontend
+              PLUGINS_MCP_DIR: /paca-plugins/mcp
+              PLUGINS_SKILLS_DIR: /paca-plugins/skills
               PLUGIN_FETCH_PRIVATE_HOSTS: "" # empty blocks all private addresses
               PLUGIN_FETCH_ALLOW_CGNAT: "false"
               JEV_PRIVATE_HOSTS: "" # empty blocks all private addresses
-              AI_AGENT_URL: http://paca-agent-runner:8080
+              AI_AGENT_URL: http://paca-agent-runner.paca.svc.cluster.local:8080
               AI_AGENT_INTERNAL_KEY:
                 valueFrom:
                   secretKeyRef:
@@ -104,7 +112,9 @@ spec:
                     key: STORAGE_SECRET_ACCESS_KEY
             securityContext:
               readOnlyRootFilesystem: true
-              allowPrivilegeEscalation: false # entrypoint runs as root, chowns plugin dirs, then su-exec app:app; no capabilities.drop
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: ["ALL"] # su-exec is gone; the container runs as uid 100 and needs no capabilities
             resources:
               requests:
                 cpu: 100m
@@ -135,6 +145,9 @@ spec:
         type: deployment
         replicas: 1
         strategy: RollingUpdate
+        pod:
+          labels:
+            ingress.home.arpa/envoy-internal: allow # the envoy-internal HTTPRoute reaches the web through this label
         containers:
           app:
             image:
@@ -166,6 +179,9 @@ spec:
         type: deployment
         replicas: 1
         strategy: RollingUpdate
+        pod:
+          labels:
+            ingress.home.arpa/envoy-internal: allow # the envoy-internal HTTPRoute reaches the realtime service through this label
         containers:
           app:
             image:
@@ -175,7 +191,7 @@ spec:
               TZ: "${CONFIG_TZ}"
               PORT: "3001"
               NODE_ENV: production
-              API_URL: http://paca-api:8080
+              API_URL: http://paca-api.paca.svc.cluster.local:8080
               CORS_ORIGINS: "https://${APP_DNS_PACA}"
               LOG_LEVEL: info
               REDIS_URL:
@@ -213,6 +229,7 @@ spec:
             db.home.arpa/pg: pg-paca # egress to the dedicated CNPG cluster
             s3.home.arpa/store: rgw-${CLUSTER_NAME} # egress to the Ceph RGW object store
             egress.home.arpa/apiserver: allow # egress to the k8s API server for sandbox management
+            ingress.home.arpa/envoy-internal: allow # the envoy-internal HTTPRoute reaches the agent-runner through this label
         containers:
           app:
             image:
@@ -225,8 +242,7 @@ spec:
                   secretKeyRef:
                     name: *secrets
                     key: REDIS_URL # env name differs from the secret key, so it needs an explicit ref
-              PACA_API_URL: http://paca-api.paca.svc:8080 # FQDN: forwarded verbatim into sandbox pods that live in paca-sandbox
-              PACA_GATEWAY_URL: http://paca-gateway.paca.svc:8080 # internal plugin-bundle port
+              PACA_API_URL: http://paca-api.paca.svc.cluster.local:8080 # FQDN: forwarded verbatim into sandbox pods that live in paca-sandbox
               AGENT_SERVER_IMAGE: ghcr.io/paca-ai/paca-agent-server-goose:0.23.0@sha256:1e1ce640ca063dce14dd7be99946fe1463285a0356499b638f53eb5d41058461
               SANDBOX_BACKEND: kubernetes
               SANDBOX_NAMESPACE: paca-sandbox # must match the namespace the sandbox Role and RoleBinding grant access in
@@ -273,49 +289,6 @@ spec:
                 type: HTTP
                 path: /llm/models
                 port: 8080
-      gateway:
-        type: deployment
-        replicas: 1
-        strategy: RollingUpdate
-        pod:
-          labels:
-            ingress.home.arpa/envoy-internal: allow # the internal HTTPRoute reaches the gateway through this label
-            s3.home.arpa/store: rgw-${CLUSTER_NAME} # egress to the Ceph RGW object store
-        containers:
-          app:
-            image:
-              repository: caddy
-              tag: "2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
-            env:
-              TZ: "${CONFIG_TZ}"
-              PLUGINS_STORE: local
-              SITE_ADDRESS: ":80" # TLS ends at envoy-internal; Caddy serves plain HTTP behind it
-              API_UPSTREAM: paca-api:8080
-              REALTIME_UPSTREAM: paca-realtime:3001
-              WEB_UPSTREAM: paca-web:3000
-              AGENT_RUNNER_UPSTREAM: paca-agent-runner:8080
-              STORAGE_UPSTREAM: rook-ceph-rgw-${CLUSTER_NAME}.rook-ceph.svc:6953
-            securityContext:
-              readOnlyRootFilesystem: true
-              allowPrivilegeEscalation: false
-              capabilities:
-                drop: ["ALL"]
-                add: ["NET_BIND_SERVICE"] # Caddy binds :80, a privileged port; without this capability the bind fails
-            resources:
-              requests:
-                cpu: 50m
-                memory: 64Mi
-              limits:
-                memory: 256Mi # upstream chart default (docker-compose parity)
-            probes:
-              liveness:
-                enabled: true
-                type: TCP
-                port: 80
-              readiness:
-                enabled: true
-                type: TCP
-                port: 80
       valkey:
         type: deployment # app-template 5.0.1 renders volumeClaimTemplates but has no values path to mount them into containers; a Deployment with an inline PVC is the portable shape
         replicas: 1
@@ -395,21 +368,6 @@ spec:
             targetPort: 8080
             protocol: HTTP
             appProtocol: http
-      gateway:
-        controller: gateway
-        primary: true # the HTTPRoute default backend is this service
-        ports:
-          http:
-            port: 80
-            targetPort: 80
-            protocol: HTTP
-            appProtocol: http
-            primary: true
-          internal:
-            port: 8080
-            targetPort: 8080
-            protocol: HTTP
-            appProtocol: http
       valkey:
         controller: valkey
         ports:
@@ -423,77 +381,171 @@ spec:
         parentRefs:
           - name: envoy-internal
             namespace: ingress
-            sectionName: internal # TLS ends here; the gateway Caddy serves plain HTTP behind it
+            sectionName: internal # TLS ends here; the four controllers serve plain HTTP behind it
         labels:
           app.kubernetes.io/name: paca
-        rules:
-          - backendRefs:
-              - identifier: gateway # explicit: autoDetectService only fires with a single service, and paca has six
-                port: 80
+        rules: # Gateway API evaluates the most specific match first; the list order mirrors that precedence
+          - matches:
+              - path:
+                  type: Exact
+                  value: /oauth/consent # the consent page is a web route; it must precede /oauth
+            backendRefs:
+              - identifier: web
+                port: http
+            filters:
+              - &secHeaders
+                type: ResponseHeaderModifier
+                responseHeaderModifier:
+                  set: # security headers ride every rule; the cluster CTP removes Server and sets HSTS
+                    - name: X-Frame-Options
+                      value: DENY
+                    - name: X-Content-Type-Options
+                      value: nosniff
+                    - name: Referrer-Policy
+                      value: strict-origin-when-cross-origin
+                    - name: Permissions-Policy
+                      value: "camera=(), microphone=(), geolocation=()"
+                    - name: X-XSS-Protection
+                      value: "0"
+          - matches:
+              - path:
+                  type: Exact
+                  value: /agent-bridge/ws # Exact keeps /agent-bridge/status and /agent-bridge/disconnect internal
+            backendRefs:
+              - identifier: agent-runner
+                port: http
+            filters:
+              - *secHeaders
+          - matches:
+              - path:
+                  type: PathPrefix
+                  value: /environments # agent-runner owns every public /environments route; no SPA shadowing exists
+            backendRefs:
+              - identifier: agent-runner
+                port: http
+            filters:
+              - *secHeaders
+          - matches:
+              - path:
+                  type: PathPrefix
+                  value: /ws
+            backendRefs:
+              - identifier: realtime
+                port: http
+            filters:
+              - *secHeaders
+              - type: URLRewrite
+                urlRewrite:
+                  path:
+                    type: ReplacePrefixMatch
+                    replacePrefixMatch: "" # strips /ws; /ws/socket.io becomes /socket.io
+          - matches:
+              - path:
+                  type: PathPrefix
+                  value: /plugins-mcp # must precede /plugins
+            backendRefs:
+              - identifier: api
+                port: http
+            filters:
+              - *secHeaders
+              - type: URLRewrite
+                urlRewrite:
+                  path:
+                    type: ReplacePrefixMatch
+                    replacePrefixMatch: /api/v1/plugin-assets/mcp
+          - matches:
+              - path:
+                  type: PathPrefix
+                  value: /plugins-skills # must precede /plugins
+            backendRefs:
+              - identifier: api
+                port: http
+            filters:
+              - *secHeaders
+              - type: URLRewrite
+                urlRewrite:
+                  path:
+                    type: ReplacePrefixMatch
+                    replacePrefixMatch: /api/v1/plugin-assets/skills
+          - matches:
+              - path:
+                  type: PathPrefix
+                  value: /plugins # last of the three; PathPrefix /plugins also matches the mcp and skills prefixes
+            backendRefs:
+              - identifier: api
+                port: http
+            filters:
+              - *secHeaders
+              - type: URLRewrite
+                urlRewrite:
+                  path:
+                    type: ReplacePrefixMatch
+                    replacePrefixMatch: /api/v1/plugin-assets/frontend
+          - matches:
+              - path:
+                  type: PathPrefix
+                  value: /storage
+            backendRefs:
+              - name: rook-ceph-rgw-${CLUSTER_NAME} # cross-namespace ref; needs the paca-storage ReferenceGrant in ns rook-ceph
+                namespace: rook-ceph
+                port: 6953
+            filters:
+              - *secHeaders
+              - type: ExtensionRef
+                extensionRef:
+                  group: gateway.envoyproxy.io
+                  kind: HTTPRouteFilter
+                  name: paca-storage # rewrites Host to STORAGE_ENDPOINT and strips the /storage prefix
+          - matches:
+              - path:
+                  type: PathPrefix
+                  value: /api # forwarded as-is; no rewrite filter
+            backendRefs:
+              - identifier: api
+                port: http
+            filters:
+              - *secHeaders
+          - matches:
+              - path:
+                  type: PathPrefix
+                  value: /oauth
+            backendRefs:
+              - identifier: api
+                port: http
+            filters:
+              - *secHeaders
+          - matches:
+              - path:
+                  type: PathPrefix
+                  value: /.well-known # the api owns all .well-known paths
+            backendRefs:
+              - identifier: api
+                port: http
+            filters:
+              - *secHeaders
+          - backendRefs: # catch-all: the web SPA
+              - identifier: web
+                port: http
+            filters:
+              - *secHeaders
     persistence:
       plugins:
-        existingClaim: paca-plugins # VolSync-backed RWX PVC; api writes, gateway reads
+        existingClaim: paca-plugins # VolSync-backed RWX PVC; the api writes, the restic mover (uid 1000) reads the 0644/0755 files
         advancedMounts:
           api:
             app:
-              - subPath: backend
-                path: /plugins
-              - subPath: frontend
-                path: /plugins-frontend
-              - subPath: mcp
-                path: /plugins-mcp
-              - subPath: skills
-                path: /plugins-skills
-          gateway:
-            app:
-              - subPath: frontend
-                path: /var/www/plugins
-                readOnly: true
-              - subPath: mcp
-                path: /var/www/plugins-mcp
-                readOnly: true
-              - subPath: skills
-                path: /var/www/plugins-skills
-                readOnly: true
+              - path: /paca-plugins # whole-PVC mount; subPath dirs would be root:root on first boot (kubelet gap)
       valkey-data:
         existingClaim: paca-valkey-data
         advancedMounts:
           valkey:
             app:
               - path: /data
-      gateway-config:
-        type: configMap
-        name: paca-config # rendered by app/config/kustomization.yaml from the verbatim upstream Caddyfile
-        advancedMounts:
-          gateway:
-            app:
-              - subPath: Caddyfile
-                path: /etc/caddy/Caddyfile
-                readOnly: true
-      caddy-data:
-        type: emptyDir
-        advancedMounts:
-          gateway:
-            app:
-              - path: /data
       tmp:
         type: emptyDir
         medium: Memory
-        sizeLimit: 128Mi
-        advancedMounts:
-          api:
-            app:
-              - path: /tmp
-          gateway:
-            app:
-              - path: /tmp
-          web:
-            app:
-              - path: /tmp
-          realtime:
-            app:
-              - path: /tmp
-    serviceAccount: # app-template sets this single SA on every controller that lacks one; it has no effect on the other five, which mount no token, and the SA holds only the paca-sandbox RoleBinding
+        sizeLimit: 128Mi # no advancedMounts: app-template auto-mounts this at /tmp in every controller
+    serviceAccount: # app-template sets this single SA on every controller that lacks one; it has no effect on the other four, which mount no token, and the SA holds only the paca-sandbox RoleBinding
       agent-runner:
         forceRename: paca-agent-runner # the sandbox RoleBinding subject references this exact name
     defaultPodOptionsStrategy: merge # lets per-controller pod securityContext merge with the default seccompProfile
@@ -505,10 +557,11 @@ spec:
         options:
           - name: ndots
             value: "1"
+      hostUsers: false # user-namespace isolation for every paca controller
       automountServiceAccountToken: false # scaffold hardening; agent-runner opts in per-controller
       enableServiceLinks: false
       securityContext:
-        seccompProfile: { type: "RuntimeDefault" } # upstream images boot as root (api chown, caddy, agent-runner, goose); runAsNonRoot is not viable, PSA baseline is the ceiling
+        seccompProfile: { type: "RuntimeDefault" } # api is rootless now; web/realtime/agent-runner/valkey still boot as root, PSA baseline is the ceiling
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
