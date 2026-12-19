@@ -144,15 +144,15 @@ spec:
   resources:
     gpu: 2 # Both NVIDIA slots; CUDA_VISIBLE_DEVICES=0 selects the T4.
     cpu: "1" # Audio preprocessing is CPU work.
-    memory: 6Gi # Host RAM for model load.
-    memoryLimit: 12Gi # Generous cap; tmpfs /dev/shm counts against it.
+    memory: 1Gi # Host RAM for the serving runtime.
+    memoryLimit: 4Gi # Cap; tmpfs /dev/shm usage counts against it.
   extraVolumes:
     - name: tmp
       emptyDir: {} # Writable scratch for JIT and CUDA caches.
     - name: shm
       emptyDir:
         medium: Memory
-        sizeLimit: 4Gi # The engine needs shared memory; the generic runtime gets none.
+        sizeLimit: 1Gi # Engine shared memory; the generic runtime gets none.
   extraVolumeMounts:
     - name: tmp
       mountPath: /tmp

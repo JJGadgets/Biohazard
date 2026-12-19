@@ -225,7 +225,7 @@ scrapes `/metrics`. The server mounts `/metrics` only when engine metrics
 are enabled, so the manifest passes `--asr.engine.enable_metrics true`. The
 pod runs as `APP_UID_LLMKUBE` with a read-only root filesystem, dropped
 capabilities, RuntimeDefault seccomp, a writable `/tmp` emptyDir for JIT and
-CUDA caches, and a 4Gi memory-backed `/dev/shm` (the generic runtime gets no
+CUDA caches, and a 1Gi memory-backed `/dev/shm` (the generic runtime gets no
 operator-provided shm). `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`
 block any runtime HF access.
 
