@@ -1,5 +1,5 @@
 ---
-# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s/helm-charts/app-template-4.6.2/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s/helm-charts/app-template-5.0.1/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -66,9 +66,41 @@ spec:
               GIT_WEBHOOK_PUBLIC_URL: "" # empty falls back to PUBLIC_URL
               SSH_BASTION_HOST: "" # descriptive only; sshBastion is off
               PORT_FORWARD_HOST: "" # descriptive only; portForward is off
-            envFrom:
-              - secretRef:
-                  name: *secrets # composes DATABASE_URL, REDIS_URL, JWT_SECRET, ADMIN_PASSWORD, ENCRYPTION_KEY, STORAGE_* keys
+              DATABASE_URL:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets # least privilege: only the keys this pod needs
+                    key: DATABASE_URL
+              REDIS_URL:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets
+                    key: REDIS_URL
+              JWT_SECRET:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets
+                    key: JWT_SECRET
+              ADMIN_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets
+                    key: ADMIN_PASSWORD
+              ENCRYPTION_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets
+                    key: ENCRYPTION_KEY
+              STORAGE_ACCESS_KEY_ID:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets
+                    key: STORAGE_ACCESS_KEY_ID
+              STORAGE_SECRET_ACCESS_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets
+                    key: STORAGE_SECRET_ACCESS_KEY
             securityContext:
               readOnlyRootFilesystem: true
               allowPrivilegeEscalation: false # entrypoint runs as root, chowns plugin dirs, then su-exec app:app; no capabilities.drop
@@ -145,9 +177,11 @@ spec:
               API_URL: http://paca-api:8080
               CORS_ORIGINS: "https://${APP_DNS_PACA}"
               LOG_LEVEL: info
-            envFrom:
-              - secretRef:
-                  name: *secrets # realtime reads REDIS_URL from it
+              REDIS_URL:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets # least privilege: only the keys this pod needs
+                    key: REDIS_URL
             securityContext: *sc
             resources:
               requests:
@@ -204,9 +238,21 @@ spec:
               AGENT_EVENTS_STREAM_MAXLEN: "100000"
               AGENT_RUNNER_ALLOWED_AGENT_IDS: "*"
               LOG_LEVEL: info
-            envFrom:
-              - secretRef:
-                  name: *secrets # composes DATABASE_URL, INTERNAL_API_KEY, ENCRYPTION_KEY
+              DATABASE_URL:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets # least privilege: only the keys this pod needs
+                    key: DATABASE_URL
+              INTERNAL_API_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets
+                    key: INTERNAL_API_KEY
+              ENCRYPTION_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: *secrets
+                    key: ENCRYPTION_KEY
             securityContext: *sc
             resources:
               requests:
@@ -279,7 +325,7 @@ spec:
             command:
               - sh
               - -c
-              - 'exec valkey-server --appendonly yes --requirepass "$VALKEY_PASSWORD"' # password via env, not argv, so it stays out of the process list
+              - 'exec valkey-server --appendonly yes --requirepass "$VALKEY_PASSWORD"' # the shell expands the password into argv; env and /proc readers are same-trust-domain in this single-container pod
             env:
               TZ: "${CONFIG_TZ}"
               VALKEY_PASSWORD:

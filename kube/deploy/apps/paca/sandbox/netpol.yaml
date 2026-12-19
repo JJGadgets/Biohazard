@@ -19,13 +19,15 @@ spec:
             - port: "3284" # goose serve
               protocol: TCP
   egress:
-    # internet on 80/443 for LLM APIs, git, and registries; RFC1918 stays blocked
+    # internet on 80/443 for LLM APIs, git, and registries; RFC1918, link-local, and CGNAT stay blocked
     - toCIDRSet:
         - cidr: 0.0.0.0/0
           except:
             - 10.0.0.0/8
             - 172.16.0.0/12
             - 192.168.0.0/16
+            - 169.254.0.0/16 # link-local; covers the 169.254.169.254 metadata service
+            - 100.64.0.0/10 # CGNAT; covers Tailscale and other live CGNAT space
       toPorts:
         - ports:
             - port: "80"
