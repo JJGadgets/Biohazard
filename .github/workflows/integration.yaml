@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: integration-${{ github.ref }} # one build per PR ref; rapid pushes cancel
+  cancel-in-progress: true
+
 jobs:
   integration:
     name: k8s-ir integration
@@ -22,6 +26,7 @@ jobs:
     timeout-minutes: 60 # tune after the first cold Bazel+Nix build measurement (ADR-0007)
     env:
       K8S_IR_SHA: 90e898c51af012d6fd87b6791bc58edf959debe0 # pinned k8s-ir commit; lib.sh cross-checks it
+      NIXPKGS_REV: ac62194c3917d5f474c1a844b6fd6da2db95077d # pinned 2026-01-02; the nixos-25.05 channel revision at pin time; manual bump like K8S_IR_SHA
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +41,18 @@ jobs:
           nix-channel --list | grep -q ' nixpkgs$' || nix-channel --add https://channels.nixos.org/nixos-25.05 nixpkgs # channel list is '<url> <name>'
           nix-channel --update nixpkgs
           nix-instantiate --find-file nixpkgs # fail fast if <nixpkgs> is missing
+      - name: Warn on nixpkgs channel drift # non-fatal; the channel tip moves upstream
+        run: |
+          set -euo pipefail
+          # Read the current channel revision from the same URL nix-channel uses.
+          location="$(curl -fsSI 'https://channels.nixos.org/nixos-25.05' | tr -d '\r' | awk 'tolower($1) == "location:" { print $2 }' | tail -1)"
+          # The channel version string ends with the nixpkgs commit sha.
+          channel_sha="$(printf '%s' "$location" | sed -E 's/.*\.([0-9a-f]{12})$/\1/')"
+          if [[ "$channel_sha" != "${NIXPKGS_REV:0:12}" ]]; then
+            echo "::warning::nixpkgs channel revision moved: pinned ${NIXPKGS_REV}, channel now serves ${channel_sha}. Build inputs may have drifted; bump NIXPKGS_REV manually after review."
+          else
+            echo "nixpkgs channel revision matches the pin (${channel_sha})."
+          fi
       - name: Install pinned tools # every download is version-pinned and checksum-verified
         run: |
           set -euo pipefail
@@ -63,7 +80,7 @@ jobs:
             ~/.cache/bazel
             .local/k8s-ir-work/images
             /nix
-          key: ${{ runner.os }}-k8s-ir-${{ hashFiles('tests/integration/k8s-ir/MODULE.bazel.lock') }}-${{ env.K8S_IR_SHA }}
+          key: ${{ runner.os }}-k8s-ir-${{ hashFiles('tests/integration/k8s-ir/MODULE.bazel.lock') }}-${{ env.K8S_IR_SHA }}-${{ env.NIXPKGS_REV }}
           restore-keys: |
             ${{ runner.os }}-k8s-ir-${{ hashFiles('tests/integration/k8s-ir/MODULE.bazel.lock') }}-
             ${{ runner.os }}-k8s-ir-
