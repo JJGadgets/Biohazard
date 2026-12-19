@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# Test 02: fresh isolated cluster; apply the profile and assert the objects exist.
+# Test 02: fresh cluster; apply the profile and assert the objects exist.
 # cilium.io/v2 documents are filtered out: k8s-ir refuses them outside eBPF mode.
+# The catalog needs a connected network mode: the upstream README requires one
+# for catalog usage, and build/cluster.py always pairs K8S_IR_IMAGES with
+# rootless. isolated works only WITHOUT a catalog, but without it containers
+# with command/args are rejected 422 (pkg/apiserver/dispatch.sql), so the
+# canary Deployment cannot apply.
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh" # shared helpers
@@ -9,7 +14,7 @@ trap test_cleanup EXIT # dump state on failure, then stop the server
 need kubectl # the mock API is exercised through kubectl
 ensure_build # the server binary must exist
 
-server_start isolated # isolated mode; the catalog is still required (command/args 422 rule)
+server_start "$(network_for_workload)" # rootless by default; the catalog requires a connected mode
 
 [[ "$(k get --raw=/readyz)" == "ok" ]] || die "readyz did not answer ok" # health endpoint answers ok
 k get node local # the single node is named local
