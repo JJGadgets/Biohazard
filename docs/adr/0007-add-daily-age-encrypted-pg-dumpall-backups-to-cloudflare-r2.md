@@ -1,4 +1,4 @@
-# ADR-0004: Add Daily Age-Encrypted pg_dumpall Backups to Cloudflare R2 via rclone Crypt
+# ADR-0007: Add Daily Age-Encrypted pg_dumpall Backups to Cloudflare R2 via rclone Crypt
 
 ## Status
 
@@ -12,6 +12,7 @@ Accepted
 
 - 2026-12-12 — initial draft: standalone per-cluster CronJobs under their own app and Kustomization.
 - 2026-12-12 — revised before merge per the owner's amending instruction (verbatim in Deciders): the backup is not its own app/Kustomization; it is DRY-ed into the CNPG cluster template and rendered by each individual cluster's existing `ks.yaml`. The pipeline, secret contract, and security decisions are unchanged. This record had not merged and had not been applied to the cluster, so it is revised in place rather than superseded, keeping a single source of truth.
+- 2026-12-19 — renumbered 0004 → 0007 because upstream merged two ADR-0004 and two ADR-0005 records since this draft; 0007 is the next free number. Revised for the image handoff: the owner built and pushed the image as ghcr.io/jjgadgets/pg-dump-s3 (tag rolling, stable channel) from jjgadgets/containers apps/pg-dump-s3/ with an entrypoint that owns the pg_dumpall → age → rclone pipeline; the CronJob delegates to it (DUMPALL=true, PG_APP_NAME env, uid/gid 1000); the manifest pins the digest (sha256:2654210f7066720da9861792402e573e282cf08fef053af4e2b8f724d3b9ffc6); the in-repo Dockerfile is removed (build source of truth is the containers repo). Pipeline flags, secret contract, and security decisions are unchanged.
 
 ## Deciders
 
@@ -41,7 +42,7 @@ Owner decisions confirmed via questions on 2026-12-12:
 
 1. **Scope:** all three clusters, including the dedicated `pg-authentik`.
 2. **Secrets:** a NEW 1Password item contract `"pg-backup - biohazard"` with fields `age_recipient`, `r2_endpoint`, `r2_access_key_id`, `r2_secret_access_key`, `rclone_crypt_password`, synced by ExternalSecret through ClusterSecretStore `1p` (`kube/deploy/core/secrets/external-secrets/stores/1password/clustersecretstore.yaml`).
-3. **Image:** the custom backup image is built and pushed by the owner out-of-band; the PR commits the Dockerfile only — no CI build workflow.
+3. **Image:** the custom backup image is built and pushed by the owner out-of-band; the PR commits the Dockerfile only — no CI build workflow. **Outcome (2026-12-19):** the image is now built in jjgadgets/containers apps/pg-dump-s3/ (tag rolling); the in-repo Dockerfile is removed.
 
 Owner amendment (2026-12-12, before merge): the backup must not be its own app/Kustomization. The earlier "without app-template" wording referred to the `kube/templates/test/` app scaffold; the owner now explicitly directs that the backup be DRY-ed into the CNPG cluster template (`kube/deploy/core/db/pg/clusters/template/`) and owned by each individual cluster's existing `ks.yaml`. This record reflects that amended direction; the pipeline, secret contract, and security posture are unchanged.
 
@@ -93,7 +94,7 @@ We will add ONE template file, `kube/deploy/core/db/pg/clusters/template/r2-back
 
 The "Owning Kustomization" column lists each cluster's existing Kustomization; each one renders the shared `template/r2-backup.yaml` alongside the rest of the template directory. The backup has no Kustomization of its own.
 
-Per-pod pipeline:
+Per-pod pipeline (runs inside the image entrypoint, `/bin/sh -ec`, selected by `DUMPALL=true` and parameterized by `PG_APP_NAME`):
 
 1. `pg_dumpall` as superuser, reading the operator-generated `pg-<cluster>-superuser` Secret (username `postgres`).
 2. age encryption with recipient `age1pq1…` (public key delivered via the 1Password field `age_recipient`; the private identity stays on offline storage and is never referenced by the job). Post-quantum enforcement: age v1.4.0 is post-quantum by default and `AGE_PQC_REQUIRED=YES` hard-fails on non-PQ recipients; the recipient stanza is the ML-KEM-768+X25519 hybrid `mlkem768x25519`.
@@ -108,7 +109,7 @@ Enabling changes decided together with this record (required for the job to work
 - **Fix legacy healthChecks:** the `healthChecks` in `clusters/default/ks.yaml` and `clusters/home/ks.yaml` still reference the removed PGO `PostgresCluster` kind; switch them to `postgresql.cnpg.io/v1 Cluster` as part of this change. `.agents/cnpg.md` mandates this switch when editing those files, and without it those Kustomizations stay NotReady and the new jobs' `dependsOn` would stall.
 - **Add `1-core-secrets-es-1p` to `dependsOn`:** the three cluster Kustomizations gain `1-core-secrets-es-1p` in `dependsOn`, symmetric with their existing `1-core-secrets-es-k8s` dependency, so the backup ExternalSecrets wait for the 1Password-backed ExternalSecret path. The repo is already 1P-coupled via the global substituteFrom `biohazard-vars` with `optional: false`, so this adds no new coupling.
 
-Image: `ghcr.io/jjgadgets/pg-backup:1.0.0`, built from the Dockerfile committed at `kube/deploy/core/db/pg/clusters/template/Dockerfile` (kustomize ignores unlisted files — the live `pguser/` subdir proves it) — `alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc` plus `apk ca-certificates postgresql18-client age(1.4.0-r0) rclone(1.76.0-r0)`; runs as `nobody` (65534). The owner builds and pushes it out-of-band. Renovate's docker manager already tracks ghcr.io images in this repo (config:recommended + docker:enableMajor + docker:pinDigests, as it does for the CNPG postgres image pinned in `template/cnpg.yaml`) and will pin and update the digest after the owner's first build; until then the PR carries the tag plus a TODO.
+Image: `ghcr.io/jjgadgets/pg-dump-s3:rolling@sha256:2654210f7066720da9861792402e573e282cf08fef053af4e2b8f724d3b9ffc6`, built by the owner from jjgadgets/containers apps/pg-dump-s3/ — `alpine:3.25` digest-pinned base; apk versions pinned (catatonit 0.2.1-r0, postgresql18-client 18.7-r1, age 1.4.0-r0, rclone 1.76.0-r0); runs as `backup` (uid/gid 1000). The image ENTRYPOINT+CMD owns the pipeline; the CronJob sets `DUMPALL=true` and `PG_APP_NAME`. The rolling tag is rebuilt on merge to containers main, so the manifest pins the digest; Renovate docker:pinDigests bumps it. The in-repo Dockerfile (`clusters/template/Dockerfile`) is removed — the build source of truth is the containers repo.
 
 Pod hardening: `runAsNonRoot`, `readOnlyRootFilesystem` with an emptyDir `/tmp`, drop ALL capabilities, `allowPrivilegeEscalation: false`, seccompProfile RuntimeDefault, `automountServiceAccountToken: false`, `enableServiceLinks: false`. R2 credentials use a least-privilege token (Object Read & Write scoped to the bucket).
 
@@ -144,7 +145,7 @@ Negative:
 
 - One template file rendered three times instead of one document; mitigated by per-cluster substitutions only (`PG_APP_NAME`, `PG_APP_NS`) — a single source of truth. New clusters get backups automatically.
 - A superuser password for the `postgres` role now exists in cluster Secrets (reversible; no app uses the role today).
-- **Documented prerequisite (accepted risk):** first runs fail loudly until the owner completes the to-dos — create the R2 bucket with its lifecycle rule, create the 1Password item, build/push the image, pin the digest. Failures are self-healing and recoverable; nothing is lost.
+- **Documented prerequisite (accepted risk):** first runs fail loudly until the owner completes the to-dos — create the R2 bucket with its lifecycle rule, create the 1Password item. Failures are self-healing and recoverable; nothing is lost.
 - apk's rclone 1.76.0 lags upstream 1.76.1 by days — accepted for supply-chain simplicity.
 
 Neutral or operational:
@@ -152,7 +153,7 @@ Neutral or operational:
 - Three per-cluster ExternalSecrets (`pg-default-backup`, `pg-home-backup`, `pg-authentik-backup`) instead of two shared-name ones — a consequence of two Kustomizations rendering into namespace `pg`; each Secret still lives only in its cluster's namespace.
 - The rclone crypt password must stay stable forever; rotation orphans existing backups.
 - Restore path: `rclone cat crypt:<cluster>/<obj> | age --decrypt --identity <offline identity> | psql` (superuser from `pg-<cluster>-superuser`). Because the dump replays with `--clean --if-exists` semantics, restores replay DROPs — prefer fresh clusters or a maintenance window. CNPG-native restore tooling is untouched.
-- Renovate's digest pin for `ghcr.io/jjgadgets/pg-backup` lands after the owner's first image build.
+- Renovate's docker:pinDigests tracks `ghcr.io/jjgadgets/pg-dump-s3:rolling`; the manifest carries the pin now.
 
 ## Pros and Cons of the Options
 
@@ -241,6 +242,7 @@ External references:
 - age (v1.4.0, post-quantum by default; `AGE_PQC_REQUIRED`): https://github.com/FiloSottile/age
 - rclone crypt backend: https://rclone.org/crypt/
 - Cloudflare R2: https://developers.cloudflare.com/r2/
+- pg-dump-s3 image source: https://github.com/JJGadgets/containers/tree/main/apps/pg-dump-s3
 
 Related ADRs:
 
@@ -248,5 +250,5 @@ Related ADRs:
 
 ## Follow-Ups
 
-- Implementation tracking lives outside this ADR: the template file `kube/deploy/core/db/pg/clusters/template/r2-backup.yaml` (CronJob + ExternalSecret renders), the Dockerfile at `kube/deploy/core/db/pg/clusters/template/Dockerfile`, the `.agents/cnpg.md` doc updates, and the `dependsOn` additions to the three cluster `ks.yaml` files; plus the owner to-dos (R2 bucket + lifecycle rule, 1Password item, image build, digest pin), unchanged.
+- Implementation tracking lives outside this ADR: the template file `kube/deploy/core/db/pg/clusters/template/r2-backup.yaml` (CronJob + ExternalSecret renders), the `.agents/cnpg.md` doc updates, and the `dependsOn` additions to the three cluster `ks.yaml` files; plus the remaining owner to-dos (R2 bucket + lifecycle rule, 1Password item). The image source is jjgadgets/containers apps/pg-dump-s3/.
 - If the pipeline shape later changes — different toolchain, job-side retention, or crypt-password rotation — write a new ADR amending or superseding this record; do not edit this one.
