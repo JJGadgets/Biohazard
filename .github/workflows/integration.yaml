@@ -90,10 +90,25 @@ jobs:
         run: |
           set -uo pipefail # diagnostics never fail the job
           catalog="$PWD/.local/k8s-ir-work/images/catalog.json"
+          images_dir="$PWD/.local/k8s-ir-work/images"
           echo "== catalog.json byte size:"
           wc -c "$catalog" 2>/dev/null || echo "catalog.json missing"
           echo "== catalog.json first 500 bytes:"
           head -c 500 "$catalog" 2>/dev/null || true
+          echo
+          echo "== environment probes"
+          sudo -n true && echo sudo=yes || echo sudo=no
+          rc=0; unshare -U true || rc=$?; echo userns_exit=$rc
+          rc=0; unshare -Urn true || rc=$?; echo userns_net_exit=$rc
+          sysctl kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo no-apparmor-sysctl
+          cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || true
+          lsmod 2>/dev/null | grep -E "^(bridge|veth) " || echo no-bridge-veth-modules
+          modprobe -n bridge 2>&1 || true
+          echo "== root rootless probe (5s)"
+          rc=0
+          sudo -n env K8S_IR_NETWORK=rootless K8S_IR_IMAGES="$images_dir" HOME=/root timeout 5 tests/integration/k8s-ir/bazel-bin/k8s-ir >/tmp/root-probe.log 2>&1 || rc=$?
+          echo root_probe_exit=$rc
+          head -c 500 /tmp/root-probe.log 2>/dev/null || true
           echo
           for mode in isolated rootless; do
             echo "== probing $mode with catalog for 5s"
