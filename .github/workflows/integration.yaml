@@ -23,7 +23,7 @@ jobs:
   integration:
     name: k8s-ir integration
     runs-on: ubuntu-latest
-    timeout-minutes: 60 # tune after the first cold Bazel+Nix build measurement (ADR-0007)
+    timeout-minutes: 60 # measured cold build was ~75s to the prepare step; keep generous (ADR-0007)
     env:
       K8S_IR_SHA: 90e898c51af012d6fd87b6791bc58edf959debe0 # pinned k8s-ir commit; lib.sh cross-checks it
       NIXPKGS_REV: ac62194c3917d5f474c1a844b6fd6da2db95077d # pinned 2026-01-02; the nixos-25.05 channel revision at pin time; manual bump like K8S_IR_SHA

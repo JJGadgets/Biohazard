@@ -10,6 +10,7 @@ K8S_IR_REPO_URL="https://github.com/whazor/k8s-ir" # upstream clone source
 # Default pin; the Taskfile and workflow pass K8S_IR_SHA and must match this value.
 K8S_IR_PIN="${K8S_IR_SHA:-90e898c51af012d6fd87b6791bc58edf959debe0}" # k8s-ir commit; the repo has no releases
 WORK_DIR="${K8S_IR_WORK:-$REPO_ROOT/.local/k8s-ir-work}" # scratch dir; gitignored
+if [[ "$WORK_DIR" != /* ]]; then WORK_DIR="$PWD/$WORK_DIR"; fi # oci:prepare requires absolute paths
 LOG_DIR="$WORK_DIR/logs" # server and controller logs
 DUMP_DIR="$WORK_DIR/dumps" # failure state dumps
 CATALOG_DIR="$WORK_DIR/images" # prepared OCI catalog
@@ -64,7 +65,8 @@ ensure_catalog() {
     return 0
   fi
   need bazel # Bazel runs the prepare tool
-  rm -rf "$CATALOG_DIR" # prepare needs a new absolute path
+  mkdir -p "$WORK_DIR" # oci:prepare mkdirs only the catalog dir, not its parent
+  rm -rf "$CATALOG_DIR" # prepare needs a new absolute path; it fails on existing dirs
   (cd "$SUBMODULE_DIR" && bazel run //tools/oci:prepare -- "$CATALOG_DIR") # materialize pinned amd64 images
   [[ -f "$CATALOG_DIR/catalog.json" ]] || die "catalog preparation failed" # verify the artifact
 }
