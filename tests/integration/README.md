@@ -21,6 +21,14 @@ k8s-ir needs Linux user namespaces, mount support, and bridge/veth. It **cannot 
 
 Local runs are best-effort. GHA is authoritative.
 
+## Server privileges on GitHub runners
+
+GitHub `ubuntu-latest` (Ubuntu 24.04) sets `kernel.apparmor_restrict_unprivileged_userns=1`, which blocks unprivileged user namespace creation for the non-root `runner` user. k8s-ir's connected network modes need exactly that capability (`network_start`: userns, then `unshare(CLONE_NEWNET)`, then bridge setup). Verified by temporary workflow diagnostics (run 50519071813): `unshare -U` succeeds, `unshare -Urn` fails for the runner user, while the server runs fine as root (bound its URL and stayed up).
+
+The harness therefore auto-detects the capability before every connected-mode server start: `network_capable()` runs `timeout 5 unshare -Urn true` (the exact op class k8s-ir needs). When it fails and passwordless sudo exists, the server is launched under sudo; the wrapper records the root server pid in `.local/k8s-ir-work/server.pid` (via `exec`, so the pidfile holds the real server pid), and `server_stop` kills it with `sudo -n kill` (escalating to KILL), so the root server is never orphaned. Set `K8S_IR_SUDO=0` to force the unprivileged path or `K8S_IR_SUDO=1` to force sudo; auto-detection is the default. Isolated mode never uses sudo (it needs no netns).
+
+On the runner the server runs as **root**: it is loopback-only, in an ephemeral VM, with no secrets and no persistent state — accepted for CI. Local Linux VMs where `unshare -Urn` works keep the ordinary non-sudo path, unchanged.
+
 ## Running in GitHub Actions
 
 The [Integration Tests workflow](../../.github/workflows/integration.yaml) runs on PRs touching `kube/clusters/integration/**`, `tests/integration/**`, `.taskfiles/integration/**`, `Taskfile.dist.yaml`, or the workflow itself, plus `workflow_dispatch`. It is fork-safe: zero secrets, `permissions: contents: read`, every action pinned by commit SHA, every downloaded binary checksum-verified. On failure it uploads server logs and kubectl state dumps (kubeconfig/token material is excluded).

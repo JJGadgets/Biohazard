@@ -18,6 +18,9 @@ SERVER_BIN="$SUBMODULE_DIR/bazel-bin/k8s-ir" # built mock API server
 KUBECONFIG_FILE="$WORK_DIR/kubeconfig" # anonymous loopback kubeconfig; never uploaded
 SERVER_PID="" # current server process id
 SERVER_URL="" # bound loopback URL of the current server
+SERVER_SUDO="" # 1 when the server runs under sudo as root
+SUDO_WRAPPER_PID="" # pid of the sudo wrapper process, empty in non-sudo mode
+SERVER_PIDFILE="$WORK_DIR/server.pid" # root-written pidfile of the server process
 
 log() { printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"; } # timestamped log line
 die() { log "ERROR: $*"; exit 1; } # fail fast with a message
@@ -71,8 +74,27 @@ ensure_catalog() {
   [[ -f "$CATALOG_DIR/catalog.json" ]] || die "catalog preparation failed" # verify the artifact
 }
 
+# Return 0 when the invoking user can create userns+netns unprivileged, the
+# exact op class k8s-ir network_start needs (userns, then CLONE_NEWNET, bridge).
+network_capable() {
+  command -v unshare >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 || return 1 # tools present
+  timeout 5 unshare -Urn true >/dev/null 2>&1 # cheap probe, no side effects
+}
+
+# Return 0 when the tracked server pid is alive; sudo-aware in sudo mode.
+server_alive() {
+  [[ -n "$SERVER_PID" ]] || return 1 # nothing tracked
+  if [[ "$SERVER_SUDO" == "1" ]]; then # root-owned server process
+    sudo -n kill -0 "$SERVER_PID" >/dev/null 2>&1 # kill -0 hits EPERM cross-user
+  else
+    kill -0 "$SERVER_PID" >/dev/null 2>&1 # ordinary ownership check
+  fi
+}
+
 # Start a fresh server; arg 1 is the network mode, arg 2 enables the catalog (default on).
 # The catalog is network-mode-independent and required for any container command/args.
+# Connected modes need unprivileged userns+netns; when that is blocked and
+# passwordless sudo exists, the server runs under sudo (K8S_IR_SUDO=0/1 overrides).
 server_start() {
   local network="$1" with_images="${2:-1}" # mode and catalog flag
   [[ -x "$SERVER_BIN" ]] || die "server binary not found; run: task integration:build" # fail with guidance
@@ -87,13 +109,41 @@ server_start() {
     env_args+=("K8S_IR_CGROUP=$K8S_IR_CGROUP") # dedicated cgroup subtree
   fi
   log "Starting k8s-ir in $network mode" # announce
-  env "${env_args[@]}" "$SERVER_BIN" >"$log_file" 2>&1 & # anonymous loopback-only API
-  SERVER_PID=$! # remember the process for cleanup
+  local use_sudo="${K8S_IR_SUDO:-}" # explicit override wins
+  if [[ -z "$use_sudo" && "$network" != "isolated" ]]; then # auto-detect for connected modes
+    if ! network_capable && sudo -n true >/dev/null 2>&1; then # unprivileged userns+netns blocked
+      use_sudo=1 # run under sudo
+      log "unprivileged userns+netns unavailable; running the server under sudo" # one-line notice
+    else
+      use_sudo=0 # unprivileged path stays the default
+    fi
+  fi
+  use_sudo="${use_sudo:-0}" # default: no sudo
+  if [[ "$use_sudo" == "1" ]]; then # sudo launch with pidfile process control
+    sudo -n true >/dev/null 2>&1 || die "K8S_IR_SUDO=1 but passwordless sudo is unavailable" # fail with guidance
+    SERVER_SUDO=1
+    rm -f "$SERVER_PIDFILE" # start from a clean pidfile
+    # The wrapper writes the server pid (exec keeps it) to the pidfile, then execs.
+    # shellcheck disable=SC2024 # the redirect runs in the invoking shell on purpose, so logs stay user-owned
+    sudo -n bash -c 'echo "$$" > "$1"; shift; exec env "$@"' k8s-ir-sudo "$SERVER_PIDFILE" "${env_args[@]}" "$SERVER_BIN" >"$log_file" 2>&1 &
+    SUDO_WRAPPER_PID=$! # the sudo wrapper process, ours to reap
+    local i=0 # pidfile deadline counter
+    while [[ ! -s "$SERVER_PIDFILE" ]]; do # wait for the pidfile
+      kill -0 "$SUDO_WRAPPER_PID" 2>/dev/null || die "sudo wrapper exited early; see $log_file" # fail fast
+      ((i += 1)); ((i < 100)) || die "server pid never published" # 10s cap
+      sleep 0.1
+    done
+    SERVER_PID="$(cat "$SERVER_PIDFILE")" # the root server pid
+  else # non-sudo launch, unchanged path
+    SERVER_SUDO=0
+    env "${env_args[@]}" "$SERVER_BIN" >"$log_file" 2>&1 & # anonymous loopback-only API
+    SERVER_PID=$! # remember the process for cleanup
+  fi
   local i # read deadline counter
   for i in $(seq 1 300); do # wait up to ~30s for the bind line
     SERVER_URL="$(head -n 1 "$log_file" 2>/dev/null || true)" # first stdout line is the URL
     [[ -n "$SERVER_URL" ]] && break # URL captured
-    kill -0 "$SERVER_PID" 2>/dev/null || die "server exited early; see $log_file" # fail fast on crash
+    server_alive || die "server exited early; see $log_file" # fail fast on crash
     sleep 0.1
   done
   [[ -n "$SERVER_URL" ]] || die "server did not publish a URL" # no URL means failure
@@ -109,7 +159,7 @@ wait_readyz() {
     if curl -fsS "$SERVER_URL/readyz" >/dev/null 2>&1; then # public health check
       return 0
     fi
-    kill -0 "$SERVER_PID" 2>/dev/null || die "server died before readyz; see logs" # crash detection
+    server_alive || die "server died before readyz; see logs" # crash detection
     sleep 0.1
   done
   die "readyz not reached within 30s" # timeout
@@ -138,15 +188,42 @@ EOF
   chmod 600 "$KUBECONFIG_FILE" # keep it private even though it is anonymous
 }
 
-# Stop the running server if any; safe to call repeatedly.
+# Stop the running server if any; safe to call repeatedly. In sudo mode the
+# kill goes through sudo using the root-written pidfile, so the root server
+# is never orphaned.
 server_stop() {
-  if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then # server still alive
+  if [[ -n "$SERVER_PID" ]] && server_alive; then # server still alive
     log "Stopping k8s-ir (pid $SERVER_PID)" # announce
-    kill "$SERVER_PID" 2>/dev/null || true # ask it to exit
-    wait "$SERVER_PID" 2>/dev/null || true # reap it
+    if [[ "$SERVER_SUDO" == "1" ]]; then # root-owned server process
+      sudo -n kill "$SERVER_PID" >/dev/null 2>&1 || true # ask it to exit
+    else
+      kill "$SERVER_PID" >/dev/null 2>&1 || true # ask it to exit
+      wait "$SERVER_PID" 2>/dev/null || true # reap the child
+    fi
+    local i=0 # reap deadline counter
+    while ((i < 50)) && server_alive; do # wait up to 5s for exit
+      sleep 0.1
+      i=$((i + 1))
+    done
+    if server_alive; then # TERM ignored; escalate
+      log "server ignored TERM; sending KILL" # escalate
+      if [[ "$SERVER_SUDO" == "1" ]]; then
+        sudo -n kill -9 "$SERVER_PID" >/dev/null 2>&1 || true # force the exit
+      else
+        kill -9 "$SERVER_PID" >/dev/null 2>&1 || true # force the exit
+      fi
+    fi
+  fi
+  if [[ -n "$SUDO_WRAPPER_PID" ]] && kill -0 "$SUDO_WRAPPER_PID" 2>/dev/null; then # wrapper cleanup
+    kill "$SUDO_WRAPPER_PID" >/dev/null 2>&1 || true # stop the sudo wrapper
+  fi
+  if [[ -f "$SERVER_PIDFILE" ]]; then # pidfile cleanup
+    rm -f "$SERVER_PIDFILE" # remove the root-written pidfile
   fi
   SERVER_PID="" # clear state
   SERVER_URL=""
+  SERVER_SUDO=""
+  SUDO_WRAPPER_PID=""
 }
 
 # kubectl against the current mock API.
