@@ -112,6 +112,8 @@ New `.taskfiles/integration/Taskfile.dist.yaml`, included from `Taskfile.dist.ya
 - Steps: `task integration:build` then `task integration:test`. Upload artifact on failure (excluding kubeconfig/token material). `timeout-minutes` set from measurement — cold Bazel+Nix build time is unknown at decision time.
 - Fork-safe: zero secrets, `permissions: contents: read`, no status pushes. All third-party actions pinned by full commit SHA (digest) per the repo's pinning rule.
 
+Runner capability constraint and resolution (verified during runtime verification, fork run diagnostics 50518602019/50519071813): hosted Ubuntu runners ship `kernel.apparmor_restrict_unprivileged_userns=1`, which blocks the unprivileged userns+netns creation k8s-ir rootless mode needs for the non-root runner user. The workflow therefore flips the knob via `sudo sysctl` in an "Enable unprivileged user namespaces" step (ephemeral job VM only), after which the harness's capability probe succeeds and the server runs NON-ROOT (the upstream author's configuration). Documented fallback: if the flip is unavailable and passwordless sudo exists, the harness runs the server under sudo (pidfile wrapper, reliable kill); known limitation there: k8s-ir at the pinned SHA returns HTTP 500 on Deployment creation when running as root WITH the image catalog (bare Pods work as root; non-root+catalog works — full evidence in fork runs 50522253205/50522806406/50523750600); prefer the knob-flip path on hosted runners.
+
 ### 7. Local macOS story (documented honestly)
 
 k8s-ir cannot run natively on macOS (it needs Linux user namespaces, mount support, and bridge/veth). The preferred local path is an amd64 Linux VM (OrbStack/colima; Apple Silicon runs amd64 via Rosetta/QEMU — the catalog is amd64-only) with Nix+Bazel inside, running `task integration:test`. GHA `ubuntu-latest` is the authoritative runner; local runs are best-effort. mise has no Bazel/Nix backend — Nix and Bazel are installed outside mise, per the global AGENTS.md guidance, with a note in `tests/integration/README.md`.
@@ -164,7 +166,7 @@ Negative:
 
 Neutral or operational:
 
-- The stretch tests (05, 06) require runner capabilities (privileged VM for eBPF; local git + Flux controllers for reconciliation) and skip where unavailable.
+- The stretch tests (05, 06) require runner capabilities (privileged VM for eBPF; local git + Flux controllers for reconciliation) and skip where unavailable. The suite was verified green end-to-end on fork run 50525038349 (2026-12-19; tests 01-04 passed), and tests 05/06 remain capability-guarded (eBPF VM / Flux flags) until such runners are provided.
 - Nix and Bazel are installed outside mise for the integration path; this is documented in `tests/integration/README.md`.
 - kubectl skew (mise 1.35.4 vs upstream 1.34.1) is documented; if it causes behavior differences, the harness pin is revisited in a follow-up ADR.
 - Implementation tracking lives outside this ADR.
