@@ -16,6 +16,39 @@ spec:
         key: "OpenCode - ${CLUSTER_NAME}"
     - extract:
         key: "memini - ${CLUSTER_NAME}"
+  data:
+    - secretKey: PG_FQDN_URI
+      remoteRef:
+        key: pg-openclaw-app
+        property: fqdn-uri
+      sourceRef:
+        storeRef:
+          kind: SecretStore
+          name: kubernetes-openclaw
+    - secretKey: PG_USERNAME
+      remoteRef:
+        key: pg-openclaw-app
+        property: username
+      sourceRef:
+        storeRef:
+          kind: SecretStore
+          name: kubernetes-openclaw
+    - secretKey: PG_PASSWORD
+      remoteRef:
+        key: pg-openclaw-app
+        property: password
+      sourceRef:
+        storeRef:
+          kind: SecretStore
+          name: kubernetes-openclaw
+    - secretKey: PG_DBNAME
+      remoteRef:
+        key: pg-openclaw-app
+        property: dbname
+      sourceRef:
+        storeRef:
+          kind: SecretStore
+          name: kubernetes-openclaw
   target:
     creationPolicy: Owner
     deletionPolicy: Retain
@@ -24,6 +57,7 @@ spec:
       type: Opaque
       data:
         OPENCLAW_GATEWAY_PASSWORD: '{{ .password }}'
+        OPENCLAW_DATABASE_DSN: '{{ .PG_FQDN_URI }}'
         MEMINI_KEY_BIOHAZARD_OPENCLAW: '{{ .MEMINI_KEY_BIOHAZARD_OPENCLAW }}'
         MEMINI_KEY_BIOHAZARD_OPENCODE: '{{ .MEMINI_KEY_BIOHAZARD_OPENCODE }}'
         OPENCODE_NTFY_PASSWORD: '{{ .OPENCODE_NTFY_PASSWORD }}'

@@ -65,3 +65,35 @@ spec:
       kind: ReplicationSource
       current: status.latestMoverStatus.result == "Successful"
       failed: status.latestMoverStatus.result == "Failed"
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: openclaw-db
+  namespace: &ns openclaw
+  labels: &l
+    kustomization.flux.home.arpa/helmpatches: "false"
+    app.kubernetes.io/name: "openclaw"
+spec:
+  targetNamespace: *ns
+  commonMetadata:
+    labels: *l
+  path: ./kube/deploy/core/db/pg/clusters/template
+  dependsOn:
+    - name: 1-core-db-pg-app
+      namespace: flux-system
+    - name: 1-core-storage-democratic-csi-local-hostpath
+      namespace: flux-system
+    - name: 1-core-secrets-es-k8s
+      namespace: flux-system
+  postBuild:
+    substitute:
+      PG_APP_NAME: &app "openclaw"
+      PG_APP_NS: *app
+      PG_DB_NAME: *app
+      PG_DB_USER: *app
+      PG_REPLICAS: "2"
+      PG_SC: "local-xfs"
+      PG_CONFIG_SIZE: "20Gi"
+      PGBOUNCER_REPLICAS: "0"
+      PG_APP_CURRENT_VERSION: "ghcr.io/openclaw/openclaw:2026.12.15@sha256:53a39786e380ae9766459d790b593905bd39744edbb736e38de6da295df2f7d2"
