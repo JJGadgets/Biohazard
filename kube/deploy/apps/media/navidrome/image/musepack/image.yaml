@@ -1,0 +1,17 @@
+---
+# Static Musepack SV8 CLI tools image, consumed by navidrome as an ImageVolume.
+app: musepack
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+version:
+  script: ci/latest.sh # resolves the stable musepack version from formulae.brew.sh
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

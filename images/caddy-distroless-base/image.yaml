@@ -1,0 +1,18 @@
+---
+# Shared Caddy base image: distroless static, xcaddy modules, XDG dirs, no CMD.
+app: caddy-distroless-base
+base: true
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+    - linux/arm64
+version:
+  script: ci/latest.sh # resolves the latest caddyserver/caddy release tag
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false
