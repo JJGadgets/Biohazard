@@ -98,3 +98,15 @@ spec:
       PG_CONFIG_SIZE: "20Gi"
       PGBOUNCER_REPLICAS: "0"
       PG_APP_CURRENT_VERSION: "ghcr.io/openclaw/openclaw:2026.12.15@sha256:53a39786e380ae9766459d790b593905bd39744edbb736e38de6da295df2f7d2"
+  patches:
+    - patch: |- # PHASE-1: a new cluster cannot recover-bootstrap from an empty bucket; PHASE-2 follow-up removes this patch after the first base backup
+        apiVersion: postgresql.cnpg.io/v1
+        kind: Cluster
+        metadata:
+          name: pg-openclaw
+        spec:
+          bootstrap: null
+          externalClusters: null
+      target:
+        group: postgresql.cnpg.io
+        kind: Cluster
