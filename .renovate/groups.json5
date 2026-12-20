@@ -70,6 +70,11 @@
       "matchFileNames": ["kube/deploy/apps/**"]
     },
     {
+      "description": "Universal mise/cluster grouping: pair mise tools with same-name cluster packages",
+      "groupName": "{{lowercase (replace '^.*/' '' packageName)}}", // one group per last package name segment
+      "matchFileNames": [".mise.toml", "mise.toml", "kube/**"]
+    },
+    {
       "description": "Cilium Group",
       "groupName": "Cilium",
       "matchPackageNames": ["**cilium**", "cilium/**"], // cilium chart + cilium-cli (mise)
@@ -142,34 +147,10 @@
       "automerge": false
     },
     {
-      "description": "Soft-serve Group",
-      "groupName": "Soft-serve",
-      "matchPackageNames": ["**/soft-serve"], // soft-serve image (cluster) + soft-serve (mise)
-      "sourceUrl": "https://github.com/charmbracelet/soft-serve"
-    },
-    {
-      "description": "Esphome Group",
-      "groupName": "Esphome",
-      "matchPackageNames": ["**/esphome"], // esphome image (cluster) + esphome (mise pipx)
-      "sourceUrl": "https://github.com/esphome/esphome"
-    },
-    {
-      "description": "Openclaw Group",
-      "groupName": "Openclaw",
-      "matchPackageNames": ["**/openclaw"], // openclaw image (cluster) + openclaw (mise npm)
-      "sourceUrl": "https://github.com/openclaw/openclaw"
-    },
-    {
       "description": "Opencode Group",
       "groupName": "Opencode",
       "matchPackageNames": ["opencode-ai", "**/opencode"], // opencode image (cluster) + opencode-ai (mise npm)
       "sourceUrl": "https://github.com/anomalyco/opencode"
-    },
-    {
-      "description": "Velociraptor Group",
-      "groupName": "Velociraptor",
-      "matchPackageNames": ["**/velociraptor"], // velociraptor image (cluster) + velociraptor (mise github)
-      "sourceUrl": "https://github.com/Velocidex/velociraptor"
     },
     {
       "description": "Cert-manager Group",
