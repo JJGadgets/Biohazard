@@ -1,0 +1,218 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/app-template-5.4.0/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app invidious
+  namespace: *app
+spec:
+  interval: 5m
+  chartRef:
+    kind: OCIRepository
+    name: app-template
+    namespace: *app
+  values:
+    controllers:
+      app:
+        type: deployment
+        replicas: 1 # upstream: replicas > 1 causes database deadlocks
+        pod:
+          labels:
+            ingress.home.arpa/envoy-internal: allow # allow ingress from the envoy-internal gateway
+            egress.home.arpa/internet-https: allow # allow HTTPS egress to YouTube
+            db.home.arpa/pg: pg-home # allow egress to the pg-home database cluster
+        containers:
+          app:
+            image:
+              repository: quay.io/invidious/invidious
+              tag: "2.20261114.0@sha256:59c5548ec6028d453fead25ad2839bb630f706aed6be3fe6fe0720bd641a483c"
+            ports:
+              - name: http
+                containerPort: 3000
+            env:
+              TZ: "${CONFIG_TZ}"
+              INVIDIOUS_DB_USER:
+                valueFrom:
+                  secretKeyRef:
+                    name: &pgsec "pg-home-pguser-invidious-cnpg"
+                    key: "username"
+              INVIDIOUS_DB_PASSWORD:
+                valueFrom:
+                  secretKeyRef:
+                    name: *pgsec
+                    key: "password"
+              INVIDIOUS_HMAC_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: &sec "invidious-secrets"
+                    key: "INVIDIOUS_HMAC_KEY"
+              INVIDIOUS_COMPANION_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: *sec
+                    key: "INVIDIOUS_COMPANION_KEY"
+              INVIDIOUS_CONFIG:
+                dependsOn: ["INVIDIOUS_DB_USER", "INVIDIOUS_DB_PASSWORD", "INVIDIOUS_HMAC_KEY", "INVIDIOUS_COMPANION_KEY"] # kubelet expands $(VAR) from these vars only
+                value: |
+                  database_url: postgres://$(INVIDIOUS_DB_USER):$(INVIDIOUS_DB_PASSWORD)@pg-home-rw.pg.svc.cluster.local:5432/invidious?sslmode=verify-ca&sslrootcert=/secrets/pg/ca.crt
+                  check_tables: true
+                  domain: ${APP_DNS_INVIDIOUS}
+                  https_only: true
+                  hmac_key: $(INVIDIOUS_HMAC_KEY)
+                  invidious_companion:
+                    - private_url: http://invidious-companion.invidious.svc.cluster.local:8282/companion
+                  invidious_companion_key: $(INVIDIOUS_COMPANION_KEY)
+            securityContext: &sc
+              readOnlyRootFilesystem: true
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: "10m"
+                memory: "128Mi"
+              limits:
+                memory: "1Gi" # no CPU limit: channel refresh spikes must not be throttled
+            probes:
+              liveness:
+                enabled: true
+                type: HTTP
+                path: /api/v1/stats
+                port: http
+              readiness:
+                enabled: true
+                type: HTTP
+                path: /api/v1/stats
+                port: http
+              startup:
+                enabled: true
+                type: HTTP
+                path: /api/v1/stats
+                port: http
+                spec:
+                  periodSeconds: 5
+                  failureThreshold: 60
+                  initialDelaySeconds: 5 # first start builds the database schema
+      companion:
+        type: deployment
+        replicas: 1
+        pod:
+          labels:
+            egress.home.arpa/internet-https: allow # allow HTTPS egress to YouTube
+        containers:
+          companion:
+            image:
+              repository: quay.io/invidious/invidious-companion
+              tag: "2026.11.27-2476628@sha256:1af9181595a226338ee3133cce04b34af4fd6491de12928496ec4df3067a181a"
+            ports:
+              - name: http
+                containerPort: 8282
+            env:
+              TZ: "${CONFIG_TZ}"
+              SERVER_SECRET_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: *sec
+                    key: "INVIDIOUS_COMPANION_KEY"
+            securityContext: *sc
+            resources:
+              requests:
+                cpu: "10m"
+                memory: "64Mi"
+              limits:
+                memory: "256Mi"
+            probes:
+              liveness:
+                enabled: true
+                type: HTTP
+                path: /healthz
+                port: http
+              readiness:
+                enabled: true
+                type: HTTP
+                path: /healthz
+                port: http
+    service:
+      app:
+        controller: app
+        ports:
+          http:
+            port: 80
+            targetPort: http
+            protocol: HTTP
+            appProtocol: http
+      companion:
+        controller: companion
+        ports:
+          http:
+            port: 8282
+            targetPort: http
+            protocol: HTTP
+            appProtocol: http
+    route:
+      app:
+        hostnames: ["${APP_DNS_INVIDIOUS}"]
+        parentRefs:
+          - name: envoy-internal
+            namespace: ingress
+            sectionName: internal
+        rules: # two services exist, so automatic service detection is not possible
+          - backendRefs:
+              - identifier: app
+                port: http
+    persistence:
+      tmp:
+        type: emptyDir
+        medium: Memory
+        sizeLimit: 16Mi
+        globalMounts:
+          - path: /tmp
+      companion-cache:
+        type: emptyDir
+        advancedMounts:
+          companion:
+            companion:
+              - path: /var/tmp/youtubei.js
+      pg-ca:
+        type: secret
+        name: pg-home-ca
+        defaultMode: 0400
+        advancedMounts:
+          app:
+            app:
+              - subPath: ca.crt
+                path: /secrets/pg/ca.crt
+                readOnly: true
+    defaultPodOptions:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      hostUsers: false # internal-only app
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: &uid 1000
+        runAsGroup: *uid
+        fsGroup: *uid
+        fsGroupChangePolicy: Always
+        seccompProfile: { type: "RuntimeDefault" }
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: "fuckoff.home.arpa/{{ .Release.Name }}"
+                    operator: DoesNotExist
+    networkpolicies:
+      same-ns:
+        podSelector: {}
+        policyTypes: [Ingress, Egress]
+        rules:
+          ingress:
+            - from:
+                - podSelector: {}
+          egress:
+            - to:
+                - podSelector: {}
