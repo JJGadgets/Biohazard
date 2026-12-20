@@ -1,0 +1,64 @@
+---
+# Container image build system tasks (ADR-0009), see docs/images.md
+version: "3"
+
+vars:
+  PY:
+    sh: |
+      if [[ -x .venv/bin/python ]]; then echo .venv/bin/python; else echo python3; fi
+
+tasks:
+  validate:
+    desc: Validate every image.yaml build definition
+    cmds:
+      - "{{.PY}} .github/scripts/images/validate.py"
+
+  prepare:
+    desc: Print the build matrices JSON (APPS=a,b CHANNELS=c FORCE=true)
+    vars:
+      APPS: '{{.APPS | default "all"}}'
+      CHANNELS: '{{.CHANNELS | default ""}}'
+      FORCE: '{{.FORCE | default "false"}}'
+    cmds:
+      - |
+        set -euo pipefail
+        ARGS=(--apps "{{.APPS}}")
+        if [[ -n "{{.CHANNELS}}" ]]; then ARGS+=(--channels "{{.CHANNELS}}"); fi
+        if [[ "{{.FORCE}}" == "true" ]]; then ARGS+=(--force); fi
+        "{{.PY}}" .github/scripts/images/prepare.py "${ARGS[@]}"
+
+  changed:
+    desc: Map a git diff to changed images (BASE=ref HEAD=ref, default HEAD^..HEAD)
+    vars:
+      BASE: '{{.BASE | default "HEAD^"}}'
+      HEAD: '{{.HEAD | default "HEAD"}}'
+    cmds:
+      - "{{.PY}} .github/scripts/images/changed_images.py {{.BASE}} {{.HEAD}}"
+
+  test:
+    desc: Run fixture-based self-checks for the image scripts
+    cmds:
+      - "{{.PY}} .github/scripts/images/tests/run_tests.py"
+
+  build:
+    desc: Local smoke build of one image dir (APP=<image dir>, e.g. images/caddy-distroless-base)
+    preconditions:
+      - sh: command -v docker >/dev/null 2>&1
+        msg: docker is required for local smoke builds
+      - sh: docker buildx version >/dev/null 2>&1
+        msg: docker buildx is required for local smoke builds
+    vars:
+      APP: '{{ or .APP (fail "Missing APP variable, e.g. task images:build APP=images/caddy-distroless-base") }}'
+      ARCH:
+        sh: uname -m | sed -e 's/aarch64/arm64/' -e 's/x86_64/amd64/'
+    cmds:
+      - "{{.PY}} .github/scripts/images/validate.py"
+      - |
+        set -euo pipefail
+        APP="{{.APP}}"
+        if [[ ! -f "${APP}/image.yaml" ]]; then echo "no image.yaml in ${APP}" >&2; exit 1; fi
+        NAME=$({{.PY}} -c 'import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))["app"])' "${APP}/image.yaml")
+        VERSION=$({{.PY}} .github/scripts/images/prepare.py --apps "${NAME}" --force | {{.PY}} -c 'import json,sys; m=json.load(sys.stdin); print(m["images"][0]["version"])')
+        if [[ -z "${VERSION}" ]]; then echo "no version resolved for ${NAME}" >&2; exit 1; fi
+        docker buildx build --load --platform "linux/{{.ARCH}}" --build-arg "VERSION=${VERSION}" -t "${NAME}:local" -f "${APP}/Dockerfile" "${APP}"
+        echo "smoke build OK: ${NAME}:local (linux/{{.ARCH}})"

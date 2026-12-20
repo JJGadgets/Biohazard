@@ -1,0 +1,106 @@
+---
+name: "Images PR"
+
+# Validate image definitions and build changed images without pushing; no secrets are needed.
+on:
+  pull_request:
+    branches: ["main"]
+    types: ["opened", "synchronize", "reopened"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate image definitions
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+          cache: pip
+
+      - name: Install Python requirements
+        shell: bash
+        run: pip install -r .github/scripts/images/requirements.txt
+
+      - name: Validate image.yaml definitions
+        shell: bash
+        run: python3 .github/scripts/images/validate.py
+
+      - name: Install actionlint # pinned CLI with checksum verify, no third-party action
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTIONLINT_VERSION="1.7.12"
+          BASE="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+          curl -sfLO "${BASE}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -sfLO "${BASE}/actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+          grep " actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz$" "actionlint_${ACTIONLINT_VERSION}_checksums.txt" | sha256sum -c -
+          tar -xzf "actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" actionlint
+
+      - name: Lint image workflows
+        shell: bash
+        run: ./actionlint .github/workflows/images-*.yaml
+
+  changed:
+    name: Detect changed images
+    runs-on: ubuntu-24.04
+    outputs:
+      apps: ${{ steps.changed.outputs.apps }}
+      any: ${{ steps.changed.outputs.any }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # full history so the PR base ref resolves
+
+      - name: Collect changed images
+        id: changed
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            OUT=$(python3 .github/scripts/images/changed_images.py "$BASE_SHA" "$HEAD_SHA")
+          else
+            OUT='{"images": [], "all": true}' # manual dispatch has no PR diff, build everything
+          fi
+          echo "raw=$OUT" >> "$GITHUB_OUTPUT"
+          if [[ "$(jq -r '.all' <<< "$OUT")" == "true" ]]; then
+            echo "apps=all" >> "$GITHUB_OUTPUT"
+            echo "any=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$(jq -r '.images | join(",")' <<< "$OUT")" ]]; then
+            echo "apps=$(jq -r '.images | join(",")' <<< "$OUT")" >> "$GITHUB_OUTPUT"
+            echo "any=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "apps=" >> "$GITHUB_OUTPUT"
+            echo "any=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build changed images (no push)
+    needs: [validate, changed]
+    if: ${{ needs.changed.outputs.any == 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/images-build.yaml
+    with:
+      appsToBuild: ${{ needs.changed.outputs.apps }}
+      pushImages: false
+      sendNotifications: false

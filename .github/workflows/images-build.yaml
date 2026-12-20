@@ -1,0 +1,346 @@
+---
+name: "Images Build"
+
+# Reusable image build pipeline: matrices, per-platform builds, digest merge (ADR-0009).
+on:
+  workflow_call:
+    inputs:
+      appsToBuild:
+        description: Comma-separated image app names, or empty for all
+        required: false
+        type: string
+        default: ""
+      channelsToBuild:
+        description: Comma-separated channel name filter, or empty for all
+        required: false
+        type: string
+        default: ""
+      pushImages:
+        description: Push built images to ghcr.io
+        required: false
+        type: boolean
+        default: false
+      sendNotifications:
+        description: Send Discord webhook notifications
+        required: false
+        type: boolean
+        default: false
+      force:
+        description: Force rebuild even if the version is already published
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Prepare build matrices
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read # skip-if-published queries the ghcr packages API
+    outputs:
+      matrices: ${{ steps.prepare.outputs.matrices }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+          cache: pip
+
+      - name: Install Python requirements
+        shell: bash
+        run: pip install -r .github/scripts/images/requirements.txt
+
+      - name: Prepare matrices
+        id: prepare
+        env:
+          TOKEN: ${{ inputs.pushImages && secrets.GITHUB_TOKEN || '' }} # no token means build everything, fork-PR safe
+          APPS: ${{ inputs.appsToBuild }}
+          CHANNELS: ${{ inputs.channelsToBuild }}
+          FORCE: ${{ inputs.force }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$APPS" ]]; then APPS="all"; fi
+          ARGS=(--apps "$APPS")
+          if [[ -n "$CHANNELS" ]]; then ARGS+=(--channels "$CHANNELS"); fi
+          if [[ "$FORCE" == "true" ]]; then ARGS+=(--force); fi
+          matrices=$(python3 .github/scripts/images/prepare.py "${ARGS[@]}")
+          echo "matrices=${matrices}" >> "$GITHUB_OUTPUT"
+          echo "$matrices"
+
+  build:
+    name: Build ${{ matrix.image.name }} (${{ matrix.image.platform }})
+    needs: prepare
+    if: ${{ toJSON(fromJSON(needs.prepare.outputs.matrices).imagePlatforms) != '[]' && toJSON(fromJSON(needs.prepare.outputs.matrices).imagePlatforms) != '' }}
+    runs-on: ${{ matrix.image.runner }} # native runner per platform arch, no QEMU
+    permissions:
+      contents: read
+      packages: write # push-by-digest needs package write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.prepare.outputs.matrices).imagePlatforms }}
+    steps:
+      - name: Lowercase repository owner
+        shell: bash
+        run: |
+          echo "LOWERCASE_REPO_OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+          echo "CURRENTPLATFORM=${{ matrix.image.platform }}" | sed -e 's|/|-|g' >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Validate matrix input
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${{ matrix.image.name }}" || "${{ matrix.image.name }}" == "null" ]]; then echo "matrix.image.name is empty" >&2; exit 1; fi
+          if [[ -z "${{ matrix.image.version }}" || "${{ matrix.image.version }}" == "null" ]]; then echo "matrix.image.version is empty" >&2; exit 1; fi
+          if [[ -z "${{ matrix.image.context }}" || "${{ matrix.image.context }}" == "null" ]]; then echo "matrix.image.context is empty" >&2; exit 1; fi
+          if [[ -z "${{ matrix.image.dockerfile }}" || "${{ matrix.image.dockerfile }}" == "null" ]]; then echo "matrix.image.dockerfile is empty" >&2; exit 1; fi
+          if [[ -z "${{ matrix.image.platform }}" || "${{ matrix.image.platform }}" == "null" ]]; then echo "matrix.image.platform is empty" >&2; exit 1; fi
+          echo "${{ matrix.image.name }}" | grep -E '^[a-zA-Z0-9_.-]+$' >/dev/null || { echo "Image Name is invalid" >&2; exit 1; }
+
+      - name: Guard remote Dockerfile bases # assembly lands in a later phase; never build wrong content silently
+        if: ${{ matrix.image.upstream != null }}
+        shell: bash
+        run: |
+          echo "::error::Image ${{ matrix.image.name }} declares build.upstream (remote Dockerfile base). Remote assembly is not implemented yet; build aborted by design."
+          exit 1
+
+      - name: Login to GitHub Container Registry
+        if: ${{ inputs.pushImages }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Prepare build outputs
+        id: outputs
+        env:
+          PUSH: ${{ inputs.pushImages }}
+        shell: bash
+        run: |
+          if [[ "$PUSH" == "true" ]]; then
+            image_name="ghcr.io/${LOWERCASE_REPO_OWNER}/${{ matrix.image.name }}"
+            outputs="type=image,name=${image_name},push-by-digest=true,name-canonical=true,push=true"
+          else
+            image_name="ghcr.io/${LOWERCASE_REPO_OWNER}/${{ matrix.image.name }}:zztesting"
+            outputs="type=docker,name=${image_name},push=false"
+          fi
+          echo "image_name=${image_name}" >> "$GITHUB_OUTPUT"
+          echo "outputs=${outputs}" >> "$GITHUB_OUTPUT"
+
+      - name: Build image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.image.context }} # per-image-dir context, fixes the old repo-wide-context TODO
+          file: ${{ matrix.image.dockerfile }}
+          platforms: ${{ matrix.image.platform }}
+          build-args: |-
+            VERSION=${{ matrix.image.version }}
+            PKGVER=${{ matrix.image.pkgver }}
+            REVISION=${{ github.sha }}
+            CHANNEL=${{ matrix.image.channel }}
+            BUILDKIT_SBOM_SCAN_CONTEXT=true
+            BUILDKIT_SBOM_SCAN_STAGE=true
+          sbom: true
+          provenance: mode=max
+          outputs: ${{ steps.outputs.outputs.outputs }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          labels: |-
+            org.opencontainers.image.title=${{ matrix.image.name }}
+            org.opencontainers.image.url=https://ghcr.io/${{ env.LOWERCASE_REPO_OWNER }}/${{ matrix.image.name }}
+            org.opencontainers.image.version=${{ matrix.image.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.vendor=${{ env.LOWERCASE_REPO_OWNER }}
+
+      - name: Install goss # pinned goss CLI from GitHub releases, checksum verified, no third-party action
+        if: ${{ matrix.image.tests_enabled }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          GOSS_VERSION="0.4.10"
+          case "${{ matrix.image.target_arch }}" in
+            amd64) GOSS_ARCH="x86_64" ;;
+            arm64) GOSS_ARCH="arm64" ;;
+            *) echo "unsupported goss arch: ${{ matrix.image.target_arch }}" >&2; exit 1 ;;
+          esac
+          BASE="https://github.com/goss-org/goss/releases/download/v${GOSS_VERSION}"
+          curl -sfLO "${BASE}/goss_${GOSS_VERSION}_SHA256SUMS"
+          curl -sfLO "${BASE}/goss_${GOSS_VERSION}_linux_${GOSS_ARCH}.tar.gz"
+          grep " goss_${GOSS_VERSION}_linux_${GOSS_ARCH}\.tar\.gz$" "goss_${GOSS_VERSION}_SHA256SUMS" | sha256sum -c -
+          tar -xzf "goss_${GOSS_VERSION}_linux_${GOSS_ARCH}.tar.gz" goss
+          curl -sfL "${BASE}/dgoss" -o dgoss
+          curl -sfLO "${BASE}/dgoss.sha256"
+          sha256sum -c dgoss.sha256
+          chmod +x goss dgoss
+          sudo install -m 755 goss /usr/local/bin/goss
+
+      - name: Run goss tests
+        if: ${{ matrix.image.tests_enabled }}
+        env:
+          CONTAINER_RUNTIME: docker
+          GOSS_FILE: ${{ matrix.image.goss_config }}
+          GOSS_OPTS: --retry-timeout 60s --sleep 2s --color --format documentation
+          GOSS_SLEEP: 2
+          GOSS_FILES_STRATEGY: cp
+          CONTAINER_LOG_OUTPUT: goss_container_log_output
+          PUSH: ${{ inputs.pushImages }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$PUSH" == "true" ]]; then
+            image_name="${{ steps.outputs.outputs.image_name }}@${{ steps.build.outputs.digest }}"
+          else
+            image_name="${{ steps.outputs.outputs.image_name }}"
+          fi
+          ./dgoss run "$image_name" ${{ matrix.image.goss_args }}
+
+      - name: Export digest
+        if: ${{ inputs.pushImages }}
+        shell: bash
+        run: |
+          mkdir -p "/tmp/${{ matrix.image.name }}/digests"
+          digest="${{ steps.build.outputs.digest }}"
+          echo "${{ matrix.image.name }}" > "/tmp/${{ matrix.image.name }}/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        if: ${{ inputs.pushImages }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.image.name }}--${{ env.CURRENTPLATFORM }} # double dash keeps merge download patterns unambiguous
+          path: /tmp/${{ matrix.image.name }}/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Merge ${{ matrix.image.name }}
+    needs: [prepare, build]
+    if: ${{ always() && inputs.pushImages && toJSON(fromJSON(needs.prepare.outputs.matrices).images) != '[]' && toJSON(fromJSON(needs.prepare.outputs.matrices).images) != '' }} # always run merge; the status gate fails the run
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write # imagetools create pushes the merged manifest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.prepare.outputs.matrices).images }}
+    steps:
+      - name: Lowercase repository owner
+        shell: bash
+        run: echo "LOWERCASE_REPO_OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ matrix.image.name }}--*
+          path: /tmp/${{ matrix.image.name }}
+          merge-multiple: true
+
+      - name: Ensure all platforms were built
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXPECTED_COUNT=$(cat << EOF | jq ". | length"
+          ${{ toJSON(matrix.image.platforms) }}
+          EOF
+          )
+          ACTUAL_COUNT=$(ls -1 /tmp/${{ matrix.image.name }}/digests | wc -l)
+          if [[ "$EXPECTED_COUNT" != "$ACTUAL_COUNT" ]]; then
+            echo "Expected $EXPECTED_COUNT platforms, but only found $ACTUAL_COUNT"
+            echo "Expected: ${{ toJSON(matrix.image.platforms) }}"
+            echo "Actual: $(cat /tmp/${{ matrix.image.name }}/digests/*)"
+            exit 1
+          fi
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Merge manifests
+        id: merge
+        working-directory: /tmp/${{ matrix.image.name }}/digests
+        env:
+          TAGS: ${{ toJSON(matrix.image.tags) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create $(jq -cr '. | map("-t ghcr.io/" + env.LOWERCASE_REPO_OWNER + "/${{ matrix.image.name }}:" + .) | join(" ")' <<< "$TAGS") \
+            $(printf 'ghcr.io/%s/${{ matrix.image.name }}@sha256:%s ' "$LOWERCASE_REPO_OWNER" *)
+
+      - name: Inspect image
+        id: inspect
+        shell: bash
+        run: docker buildx imagetools inspect "ghcr.io/${LOWERCASE_REPO_OWNER}/${{ matrix.image.name }}:${{ matrix.image.tags[0] }}"
+
+      - name: Build successful
+        id: build-success
+        if: ${{ always() && steps.merge.outcome == 'success' && steps.inspect.outcome == 'success' }}
+        shell: bash
+        run: |
+          echo "message=🎉 ${{ matrix.image.name }} (${{ matrix.image.tags[0] }})" >> "$GITHUB_OUTPUT"
+          echo "color=0x00FF00" >> "$GITHUB_OUTPUT"
+
+      - name: Build failed
+        id: build-failed
+        if: ${{ always() && (steps.merge.outcome == 'failure' || steps.inspect.outcome == 'failure') }}
+        shell: bash
+        run: |
+          echo "message=💥 ${{ matrix.image.name }} (${{ matrix.image.tags[0] }})" >> "$GITHUB_OUTPUT"
+          echo "color=0xFF0000" >> "$GITHUB_OUTPUT"
+
+      - name: Send Discord webhook # one self-implemented curl POST; no-op when the secret is missing
+        if: ${{ always() && inputs.sendNotifications }}
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          MESSAGE: ${{ steps.build-failed.outputs.message || steps.build-success.outputs.message || format('⚠️ {0} build incomplete', matrix.image.name) }}
+          COLOR: ${{ steps.build-failed.outputs.color || steps.build-success.outputs.color || '0x808080' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${DISCORD_WEBHOOK}" ]]; then
+            echo "No DISCORD_WEBHOOK secret configured; skipping notification"
+            exit 0
+          fi
+          COLOR_DEC=$((COLOR))
+          curl -sf -H 'Content-Type: application/json' \
+            -d "$(jq -nc --arg title "$MESSAGE" --argjson color "$COLOR_DEC" '{username: "GitHub Actions", embeds: [{title: $title, color: $color}]}')" \
+            "$DISCORD_WEBHOOK"
+
+  status:
+    name: Status gate
+    needs: [prepare, build, merge]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Fail when any job failed # home-operations pattern: matrix jobs never block each other
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        shell: bash
+        run: exit 1
