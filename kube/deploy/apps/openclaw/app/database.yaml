@@ -1,0 +1,18 @@
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: pg-openclaw-app
+  namespace: openclaw
+spec:
+  name: app
+  owner: app
+  cluster:
+    name: pg-openclaw
+  ensure: present
+  databaseReclaimPolicy: retain
+  extensions:
+    - name: unaccent
+      ensure: present
+    - name: pg_trgm
+      ensure: present
