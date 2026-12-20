@@ -39,7 +39,7 @@ metadata:
 spec:
   source: hf://StillDeadcode/qwen4-35b-a3b-iqr-v4@55a158458c48806f745b01dc5112ec418991bf88
   files:
-    - qwen4-35b-a3b-iq4r-v4-df2.rad
+    - qwen4-35b-a3b-iq4r-v4-df2-1215.rad
   format: custom
   quantization: IQ4R-V4
   reclaimPolicy: Delete
@@ -200,8 +200,10 @@ data:
     models:
       qwen4-35b-a3b-radiance: &27b
         model: /models/babf2534c68650f1/qwen4-35b-a3b-iq4r-v4-df2.rad
+        # LLM as embedding model
         llm-embeddings: true
         embedding-prompt-eol: default
+        # model sizing & placement config
         tp: 1
         max-model-len: 850100
         max-num-seqs: 10
@@ -211,6 +213,13 @@ data:
         embedding-placement: ram
         vision-tower-placement: ram
         ngram-placement: disk
+        # caching
+        prefix-cache-mib: 14336
+        prefix-cache-ttl: 0
+        checkpoint-draft-window: true
+        checkpoint-policy: tip-only
+        prefix-resume: nearest
+        # sampling & chat config
         # override-chat-template: /chat-template/ffba7aa4ee3093e1/chat_template.jinja
         chat-template-kwargs: {"preserve_thinking":true}
         temp: 1.0
@@ -220,6 +229,7 @@ data:
         presence-penalty: 0.0
         repetition-penalty: 1.0
         reasoning-effort: high
+        # vision config
         mm-max-patches: 16384
         image-min-pixels: 65536
         image-max-pixels: 4194304
@@ -230,8 +240,6 @@ data:
         video-max-frames: 128
         video-max-frame-tokens: 768
         max-source-pixels: 67108864
-        prefix-cache-mib: 14336
-        prefix-cache-ttl: 0
 ---
 # yaml-language-server: $schema=https://k8s-schemas.home-operations.com/gateway.networking.k8s.io/httproute_v1.json
 apiVersion: gateway.networking.k8s.io/v1
