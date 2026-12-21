@@ -99,6 +99,7 @@ jobs:
     if: ${{ needs.changed.outputs.any == 'true' }}
     permissions:
       contents: read
+      packages: write # reusable workflow permission cap; pushImages is false, so nothing is pushed
     uses: ./.github/workflows/images-build.yaml
     with:
       appsToBuild: ${{ needs.changed.outputs.apps }}
