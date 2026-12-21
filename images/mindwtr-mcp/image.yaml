@@ -1,0 +1,17 @@
+---
+# Mindwtr MCP server: npm package verified and copied onto distroless nodejs24.
+app: mindwtr-mcp
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+version:
+  script: ci/latest.sh # npm registry version; not a Renovate datasource
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

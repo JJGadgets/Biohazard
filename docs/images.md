@@ -385,6 +385,15 @@ work or risk, and every action is SHA-pinned (Renovate
   ghcr login (GITHUB_TOKEN with `packages: write`, matching
   `ostree-build.yaml`).
 
+**Fork PR action limit.** Fork PR workflows in this repo may only use
+GitHub-published actions (`actions/*`). Any third-party action (`docker/*`,
+`renovatebot/*`, personal-repo actions) fails the fork PR workflow graph
+validation with `startup_failure` (bisect-proven 2026-12-21; the same
+actions work on main events and same-repo PRs). Consequence: the PR lane
+(`images-pr.yaml`) is inline — raw docker/buildx CLI plus GitHub actions
+only. The release and scheduled lanes run on main, where third-party
+actions are allowed.
+
 ## Security Requirements
 
 - Base images in Dockerfiles are digest-pinned; Renovate keeps them current.
@@ -395,8 +404,11 @@ work or risk, and every action is SHA-pinned (Renovate
   (checkout only); pushes and the sync PR use short-lived bot-app tokens
   whose permissions come from the app installation, not the workflow block;
   event-derived values reach run blocks via `env:` only.
-- Builds emit SBOM (`BUILDKIT_SBOM_SCAN_CONTEXT/STAGE` + `sbom: true`) and
-  provenance (`mode=max`).
+- Pushed artifacts carry SBOM and provenance attestations (`sbom: true`,
+  `provenance: mode=max`); these flags are gated to the push lane (commit
+  6a3f55781). PR-lane and local builds carry no attestations: the docker
+  exporter cannot carry manifest lists. The SBOM scan flags
+  (`BUILDKIT_SBOM_SCAN_CONTEXT/STAGE`) stay on for every build.
 - Least-privilege permissions per job: `contents: read` default;
   `packages: write` only where images are pushed or merged;
   `persist-credentials: false` on every checkout.
@@ -410,6 +422,24 @@ work or risk, and every action is SHA-pinned (Renovate
   values (tags, platforms) pass through `toJSON` and `jq`, not raw
   interpolation. Workflow inputs never enter run-block script text; boolean
   inputs (`PUSH`, `FORCE`) reach the shell only as env values.
+
+## Containers Repo Wind-Down
+
+This repo is the single source of truth for the container image build
+definitions (ADR-0009 decision 8). After this integration merges,
+JJGadgets/containers is superseded. Its remaining content stays there:
+the deferred build defs (archived `elk` and deferred `lean-lsp-mcp`, see
+the deferral notes above), `.archive/`, and the full git history.
+
+Pending user steps for the repo owner (GitHub-side actions, not in this
+repo):
+
+1. Point the containers repo README at this repo.
+2. Disable the containers repo workflows.
+3. Archive (not delete) the containers repo, so the history and the
+   attribution stay readable.
+
+The Apache-2.0 attribution is retained via the root `CREDITS.md`.
 
 ## Local Development
 

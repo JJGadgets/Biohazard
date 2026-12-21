@@ -1,0 +1,18 @@
+---
+# FortiCertinetes: pushes Kubernetes certificate secrets to a FortiGate over SSH.
+app: forticertinetes
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+    - linux/arm64
+version:
+  script: ci/latest.sh # rolling tag; the script always prints "rolling"
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

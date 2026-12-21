@@ -17,5 +17,8 @@ Attribution is retained here per Apache-2.0 section 4. The JJGadgets/containers
 repository is archived (not deleted) after the migration completes, preserving
 its history and attribution.
 
+The file images/forticertinetes/forticertinetes.sh is © 2026 JJGadgets and is
+licensed under AGPL-3.0; it was migrated verbatim as a build input.
+
 This file is the main source of attribution for the image build pipeline in
 this repo.

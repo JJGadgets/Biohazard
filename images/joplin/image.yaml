@@ -1,0 +1,17 @@
+---
+# Joplin server repackaged onto distroless nodejs18.
+app: joplin
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+version:
+  script: ci/latest.sh # fixed version literal; the Dockerfile pins its own upstream tag
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

@@ -1,0 +1,18 @@
+---
+# AMD GPU DRA driver: upstream release built with the mixed-vendor PR #117 fix.
+app: amd-gpu-dra-driver
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+version:
+  # renovate: datasource=github-releases depName=ROCm/k8s-gpu-dra-driver
+  pinned: "1.0.1"
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false
