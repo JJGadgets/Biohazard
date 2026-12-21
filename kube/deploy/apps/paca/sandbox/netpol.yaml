@@ -44,4 +44,6 @@ spec:
             - port: "8080"
               protocol: TCP
     - toEndpoints:
-        -
+        - matchLabels:
+            io.kubernetes.pod.namespace: llmkube
+            inference.llmkube.dev/model-router: llmkube-router

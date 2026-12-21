@@ -74,6 +74,14 @@ spec:
         - ports:
             - port: "8080"
               protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            paca.ai/managed-by: agent-runner
+            io.kubernetes.pod.namespace: paca-sandbox
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
     # The controller reads the router's metrics/ModelPool state endpoint.
     - fromEndpoints:
         - matchLabels:
