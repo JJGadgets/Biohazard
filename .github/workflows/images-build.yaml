@@ -306,7 +306,7 @@ jobs:
           ${{ toJSON(matrix.image.platforms) }}
           EOF
           )
-          ACTUAL_COUNT=$(ls -1 /tmp/${{ matrix.image.name }}/digests | wc -l)
+          ACTUAL_COUNT=$(find /tmp/${{ matrix.image.name }}/digests -maxdepth 1 -type f | wc -l)
           if [[ "$EXPECTED_COUNT" != "$ACTUAL_COUNT" ]]; then
             echo "Expected $EXPECTED_COUNT platforms, but only found $ACTUAL_COUNT"
             echo "Expected: ${{ toJSON(matrix.image.platforms) }}"
@@ -332,8 +332,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker buildx imagetools create $(jq -cr '. | map("-t ghcr.io/" + env.LOWERCASE_REPO_OWNER + "/${{ matrix.image.name }}:" + .) | join(" ")' <<< "$TAGS") \
-            $(printf 'ghcr.io/%s/${{ matrix.image.name }}@sha256:%s ' "$LOWERCASE_REPO_OWNER" *)
+          # arrays keep the tag and digest arguments quoted; word splitting is not used
+          TAG_ARGS=()
+          while IFS= read -r tag; do
+            TAG_ARGS+=(-t "ghcr.io/${LOWERCASE_REPO_OWNER}/${{ matrix.image.name }}:${tag}")
+          done < <(jq -r '.[]' <<< "$TAGS")
+          DIGEST_REFS=()
+          for digest_file in *; do
+            DIGEST_REFS+=("ghcr.io/${LOWERCASE_REPO_OWNER}/${{ matrix.image.name }}@sha256:$(basename "$digest_file")")
+          done
+          docker buildx imagetools create "${TAG_ARGS[@]}" "${DIGEST_REFS[@]}"
 
       - name: Inspect image
         id: inspect

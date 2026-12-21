@@ -57,15 +57,19 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            echo "apps=$APPS" >> "$GITHUB_OUTPUT"
-            echo "force=$FORCE" >> "$GITHUB_OUTPUT"
-            echo "any=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "apps=$APPS"
+              echo "force=$FORCE"
+              echo "any=true"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
-            echo "apps=all" >> "$GITHUB_OUTPUT" # a new branch has no base commit, build everything
-            echo "force=true" >> "$GITHUB_OUTPUT"
-            echo "any=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "apps=all" # a new branch has no base commit, build everything
+              echo "force=true"
+              echo "any=true"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           OUT=$(python3 .github/scripts/images/changed_images.py "$BEFORE_SHA" "$HEAD_SHA")
