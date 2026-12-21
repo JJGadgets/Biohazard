@@ -1,0 +1,35 @@
+# Root module: Bazel workspace for the image build lane (ADR-0009 decision 3).
+module(name = "biohazard")
+
+# rules_oci is in maintenance mode per its README; the Dockerfile lane stays the default.
+bazel_dep(name = "rules_oci", version = "2.3.5")
+bazel_dep(name = "tar.bzl", version = "0.7.0") # layer tarballs; same version rules_oci pins itself
+bazel_dep(name = "aspect_bazel_lib", version = "2.21.1") # copy_file staging; same version rules_oci pins itself
+
+# The BCR is the default registry; no registry overrides are needed.
+oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")
+
+# distroless base for the yt-dlp pilot; index digest of the :nonroot manifest list, verified live 2026-12-21.
+oci.pull(
+    name = "distroless_base",
+    digest = "sha256:90ec1ffea069bc956aefca8e868eaf22db7126950e25fc63913c07a5c518ec75",
+    image = "gcr.io/distroless/base-debian13",
+    platforms = ["linux/amd64", "linux/arm64/v8"],
+)
+use_repo(oci, "distroless_base", "distroless_base_linux_amd64", "distroless_base_linux_arm64_v8")
+
+# Pinned release artifacts for bazel-lane images; refresh the pin with every version bump (docs/images.md).
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+# yt-dlp 2026.12.12 standalone binaries; sha256 from the release SHA2-256SUMS asset.
+http_file(
+    name = "yt_dlp_linux_amd64",
+    sha256 = "57fb976d662123be366065e364f0f4a8924007c2988c7b1ca3b309201333cc7a",
+    urls = ["https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux"],
+)
+
+http_file(
+    name = "yt_dlp_linux_arm64",
+    sha256 = "13bfe554bc33a4c476a57f95484ddc3003a67d57381002ce2193005b84cbb81a",
+    urls = ["https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp_linux_aarch64"],
+)

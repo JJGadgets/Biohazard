@@ -10,6 +10,8 @@ Checks every image.yaml under kube/**/image*/ and images/*/:
   - app: image name, must match ^[a-z0-9_-]+$
   - base: bool flag (true for shared base images)
   - build.type: dockerfile | bazel
+  - build.target (when build.type is bazel): non-empty Bazel label (ADR-0009 decision 3);
+    build.upstream is rejected with the bazel type (dockerfile-lane assembly only)
   - build.dockerfile optional (ADR-0010): absent defaults to Dockerfile when
     that file exists; required only without build.upstream; context/platforms
     sane; script paths exist
@@ -88,6 +90,13 @@ def validate_build(build, image_dir, rel, errors):
     build_type = build.get("type")
     if build_type not in BUILD_TYPES:
         err(errors, rel, f"build.type must be one of {sorted(BUILD_TYPES)}, got {build_type!r}")
+    if build_type == "bazel":
+        # bazel lane: build.target names the oci_image_index target (ADR-0009 decision 3)
+        target = build.get("target")
+        if not isinstance(target, str) or not target:
+            err(errors, rel, "build.target is required for build.type bazel")
+        elif not (target.startswith("//") or target.startswith(":")):
+            err(errors, rel, f"build.target must be a Bazel label starting with // or :, got {target!r}")
     dockerfile = build.get("dockerfile")
     if build_type == "dockerfile":
         # build.dockerfile is optional (ADR-0010): absent defaults to Dockerfile;
@@ -112,6 +121,8 @@ def validate_build(build, image_dir, rel, errors):
             if platform not in PLATFORMS:
                 err(errors, rel, f"build.platforms entry {platform!r} not in {sorted(PLATFORMS)}")
     upstream = build.get("upstream")
+    if build_type == "bazel" and upstream is not None:
+        err(errors, rel, "build.upstream requires build.type dockerfile (bazel-lane assembly is not implemented)")
     if upstream is None:
         return
     if not isinstance(upstream, dict):

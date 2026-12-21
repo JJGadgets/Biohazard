@@ -18,8 +18,12 @@ the per-image image.yaml layout of ADR-0009. Semantics kept from the original:
 New in this port: native arm64 runners (no QEMU), per-image-dir build context,
 build_type/upstream passthrough for the workflow matrix.
 
+The bazel lane (ADR-0009 decision 3) gets its own matrix: a bazel image builds the
+full multi-arch index in one job, so it leaves the per-platform imagePlatforms
+matrix and appears in bazelImages with its build.target instead.
+
 Usage: prepare.py [--root PATH] [--apps a,b|all] [--channels c1,c2] [--force]
-Output: one JSON object on stdout: {"images": [...], "imagePlatforms": [...]}
+Output: one JSON object on stdout: {"images": [...], "imagePlatforms": [...], "bazelImages": [...]}
 """
 
 import argparse
@@ -153,6 +157,8 @@ def get_image_metadata(root, rel, meta, channels_filter=None, force=False):
     build = meta.get("build") or {}
     version_block = meta.get("version") or {}
     upstream = build.get("upstream")
+    build_type = build.get("type", "dockerfile")
+    target = build.get("target")
 
     for channel in channels:
         channel_name = channel.get("name", "")
@@ -178,6 +184,8 @@ def get_image_metadata(root, rel, meta, channels_filter=None, force=False):
         to_build["version"] = version
         to_build["channel"] = channel_name
         to_build["pkgver"] = resolve_pkgver(root, image_dir, version_block, channel_name)
+        to_build["build_type"] = build_type
+        to_build["target"] = target
 
         # Image Tags: rolling + version, plus truncated semver tags when enabled
         to_build["tags"] = ["rolling", version]
@@ -190,6 +198,9 @@ def get_image_metadata(root, rel, meta, channels_filter=None, force=False):
         to_build["platforms"] = []
         tests = channel.get("tests") or {}
         for platform in build.get("platforms") or []:
+            to_build["platforms"].append(platform)
+            if build_type == "bazel":
+                continue  # the bazel lane builds the multi-arch index in one job, no per-platform matrix
             target_os, _, target_arch = platform.partition("/")
             entry = {
                 "name": to_build["name"],
@@ -212,7 +223,6 @@ def get_image_metadata(root, rel, meta, channels_filter=None, force=False):
             goss_config = os.path.join(image_dir, "ci", "goss.yaml")
             if os.path.isfile(os.path.join(root, goss_config)):
                 entry["goss_config"] = goss_config
-            to_build["platforms"].append(platform)
             images_to_build["imagePlatforms"].append(entry)
         images_to_build["images"].append(to_build)
     return images_to_build
@@ -258,6 +268,10 @@ def main():
             result = get_image_metadata(root, rel, meta, channels_filter=channels_filter, force=args.force)
             images_to_build["images"].extend(result["images"])
             images_to_build["imagePlatforms"].extend(result["imagePlatforms"])
+
+    # bazel lane matrix: images that build through Bazel instead of the per-platform
+    # dockerfile matrix (ADR-0009 decision 3)
+    images_to_build["bazelImages"] = [i for i in images_to_build["images"] if i["build_type"] == "bazel"]
 
     print(json.dumps(images_to_build))
     return 0

@@ -1,0 +1,17 @@
+---
+# yt-dlp media downloader; bazel lane pilot (ADR-0009 decision 3), orphan image.
+app: yt-dlp
+base: false
+build:
+  type: bazel
+  target: //images/yt-dlp:yt-dlp # oci_image_index target the bazel lane builds
+  platforms:
+    - linux/amd64
+    - linux/arm64
+version:
+  script: ci/latest.sh # date-style release tag; semver cannot compare it
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

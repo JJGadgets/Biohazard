@@ -114,3 +114,21 @@ tasks:
         fi
         docker buildx build --load --platform "linux/{{.ARCH}}" --build-arg "VERSION=${VERSION}" -t "${NAME}:local" -f "${FILE}" "${APP}"
         echo "smoke build OK: ${NAME}:local (linux/{{.ARCH}})"
+
+  bazel:
+    desc: Build one bazel-lane image target locally (APP=<image dir>, e.g. images/yt-dlp)
+    preconditions:
+      - sh: command -v bazel >/dev/null 2>&1
+        msg: bazel is required for the bazel lane (mise install bazel)
+    vars:
+      APP: '{{ or .APP (fail "Missing APP variable, e.g. task images:bazel APP=images/yt-dlp") }}'
+    cmds:
+      - "{{.PY}} .github/scripts/images/validate.py"
+      - |
+        set -euo pipefail
+        APP="{{.APP}}"
+        if [[ ! -f "${APP}/image.yaml" ]]; then echo "no image.yaml in ${APP}" >&2; exit 1; fi
+        TARGET=$({{.PY}} -c 'import sys,yaml; meta=yaml.safe_load(open(sys.argv[1])) or {}; print((meta.get("build") or {}).get("target") or "")' "${APP}/image.yaml")
+        if [[ -z "${TARGET}" ]]; then echo "no build.target in ${APP}/image.yaml" >&2; exit 1; fi
+        bazel build "${TARGET}"
+        echo "bazel build OK: ${TARGET}"

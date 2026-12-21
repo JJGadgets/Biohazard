@@ -29,9 +29,10 @@ app: cinny                    # required: GHCR image name, must match ^[a-z0-9_-
 base: false                   # required: true for shared base images
 semantic_versioning: false    # optional: add truncated major.minor tags (default false)
 build:
-  type: dockerfile            # required: dockerfile | bazel (bazel lane is a later phase)
+  type: dockerfile            # required: dockerfile | bazel (two build lanes, ADR-0009 decision 3)
   dockerfile: Dockerfile      # optional (ADR-0010): defaults to Dockerfile when absent;
                               # required only when build.upstream is absent (zero local stages)
+  target: //images/demo:demo  # required for build.type bazel: the Bazel label to build
   context: .                  # optional: build context relative to the image dir (default .)
   platforms:                  # required: non-empty; linux/amd64 and/or linux/arm64
     - linux/amd64
@@ -216,6 +217,105 @@ consumer (`kube/deploy/apps/elk/app/hr.yaml`) stays on its
 `elk:0.16.0@sha256:c16ee...` digest pin. Revisit when upstream ships a
 self-contained Dockerfile or a pinned release artifact.
 
+## Bazel Build Lane (build.type: bazel)
+
+The bazel lane builds images with Bazel and rules_oci (ADR-0009 decision 3).
+Pick it for hermetic scratch/distroless images that need no Dockerfile
+compatibility. The dockerfile lane stays the default for everything else.
+
+Why bazel:
+
+- Hermetic builds: every input is pinned by digest or sha256 in MODULE.bazel.
+- One invocation builds the full multi-arch index (`oci_image_index`), so the
+  per-platform matrix does not apply.
+- Scratch-based images are first-class (no base image needed).
+
+Caveats:
+
+- rules_oci is "Unfunded, stable in maintenance mode" (its README). The
+  Dockerfile lane remains the default, so this risk gates nothing.
+- One job per image, always on `ubuntu-24.04` (amd64): rules_oci never
+  executes target-arch binaries during the build, so no QEMU and no arm runner.
+- The PR lane (images-pr.yaml) validates bazel definitions but does not build
+  them; the first bazel build of a target happens in the release lane.
+- goss tests and SBOM/attestation are not wired for the bazel lane yet.
+
+### Add a bazel image
+
+1. Create the image dir (`images/<name>/` or a co-located `image/` dir) with:
+   - `image.yaml` with `build.type: bazel` and `build.target` (a Bazel label,
+     example: `//images/yt-dlp:yt-dlp`)
+   - `BUILD.bazel` with the rules_oci targets
+   - a version block per the conventions below
+2. Pin every artifact in the root `MODULE.bazel`: `http_file` with a sha256
+   for release binaries (use the release checksums when they exist, example:
+   the yt-dlp SHA2-256SUMS asset); `oci.pull` for base images when needed.
+3. Define the targets in `BUILD.bazel`:
+   - stage each pinned artifact into the package with `copy_file` (mtree
+     content paths must be main-repo paths)
+   - one `tar` layer per platform (mtree lines fix path, mode, and owner)
+   - one `oci_image` per platform (`os` + `architecture`; no base on scratch)
+   - one `oci_image_index` named to match `build.target`
+   - a `:push` `oci_push` target beside the index; the release lane derives it
+     from `build.target` by swapping the target name for `push`
+   - an `oci_load` target for local `docker load` verification
+4. Toolchain pins: `.bazelversion` holds the Bazel release (the Renovate
+   bazelisk manager keeps it current); `.mise.toml` pins the same
+   `aqua:bazelbuild/bazel` for local development. The BCR is the default
+   registry, so MODULE.bazel needs no registry overrides.
+
+### Artifact pin refresh (sync-pins class)
+
+No Renovate datasource hashes a release asset, so artifact pins move by hand
+with each version bump (the same problem class as ADR-0010 remote Dockerfile
+hashes; a sync-pins extension for MODULE.bazel is future work):
+
+1. Read the new release checksums (example: yt-dlp publishes SHA2-256SUMS).
+2. Update the `http_file` URL and sha256 in MODULE.bazel.
+3. The release lane fails closed until the pin matches the resolved version:
+   the bazel job greps MODULE.bazel for the release download URL.
+
+### yt-dlp pilot
+
+The pilot (`images/yt-dlp/`) builds the ghcr `yt-dlp` image from the pinned
+yt-dlp 2026.12.12 standalone release binaries (`yt-dlp_linux`,
+`yt-dlp_linux_aarch64`; sha256 from the release SHA2-256SUMS asset, pinned in
+MODULE.bazel). The source Dockerfile put the Python zipapp on an empty
+scratch image; that image cannot run (no system Python), so the pilot uses
+the standalone PyInstaller one-file binaries instead.
+
+Those binaries need the glibc loader (`PT_INTERP`), libc, libdl, libpthread,
+libz, and a writable /tmp for PyInstaller unpacking. The base image is
+`gcr.io/distroless/base-debian13:nonroot`, digest-pinned in MODULE.bazel via
+`oci.pull` (index digest
+`sha256:90ec1ffea069bc956aefca8e868eaf22db7126950e25fc63913c07a5c518ec75`;
+per-arch manifests `sha256:b3ad66008b92865440cee1e6b792346619808497651ae660567e41b99a59514e`
+amd64 and `sha256:1dc675ba0ede83bcdeea2ad8eb8e715a8762d8d0c4d8682a17a78fa9b7e89434`
+arm64/v8; verified live 2026-12-21). base-debian13 provides all of it: the
+loader under usr/lib64 (reached through the usrmerge /lib64 symlink),
+libz.so.1 (a libssl dependency since Debian 13; the debian12 distroless
+flavors ship no libz), and /tmp mode 1777. The binaries' highest glibc
+symbols are 2.14 (amd64) / 2.17 (arm64), so glibc 2.41 satisfies both. The
+image config keeps the Dockerfile semantics: user 1000:1000, workdir /,
+entrypoint /yt-dlp, layers at 0555
+owned by 1000:1000.
+
+Runtime proof is pending: static checks pass (the interpreter resolves
+through the symlink chain, every NEEDED lib is present, /tmp is 1777), but
+`docker run` needs a docker daemon (`bazel run //images/yt-dlp:load`, or the
+first-push CI inspection). Until then the image is build-verified, not
+run-verified.
+
+### Local development
+
+```bash
+task images:bazel APP=images/yt-dlp   # validate + bazel build the target
+bazel run //images/yt-dlp:load        # docker-load the built index (needs docker)
+```
+
+Bazel writes convenience symlinks (`bazel-bin`, `bazel-out`, ...); .gitignore
+excludes them.
+
 ## Build Flow
 
 Workflows: `images-build.yaml` (reusable pipeline), `images-pr.yaml`,
@@ -240,6 +340,12 @@ pattern, so they trigger workflows like any human PR).
   by digest; the merge job then creates the tagged multi-arch manifest with
   `docker buildx imagetools create` and fails the run (status gate) if any
   platform digest is missing.
+- **Bazel builds** (`build.type: bazel`) run one job per image on
+  `ubuntu-24.04`: `bazel build` verifies the target, and the push lane runs
+  `bazel run :push` (rules_oci `oci_push`), which pushes the multi-arch index
+  by digest and then applies the tags. The merge job skips these images (no
+  per-platform digests exist) and verifies the pushed tag with
+  `imagetools inspect`. See "Bazel Build Lane" above.
 - **Build args**: `VERSION`, `PKGVER`, `REVISION`, `CHANNEL`, plus the SBOM
   scan flags. The old `CONTEXT` build arg is no longer passed; Dockerfiles
   must use paths relative to the image dir. The `ARG CONTEXT=.` default
@@ -247,7 +353,8 @@ pattern, so they trigger workflows like any human PR).
 - **Remote Dockerfile bases**: when a matrix image declares `build.upstream`,
   the build job assembles it first (see "Remote Dockerfile Bases") and
   builds the assembled `.build/Dockerfile`. `build.type: bazel` with
-  `build.upstream` is still rejected (bazel assembly lands in HLT-5).
+  `build.upstream` is rejected by validate.py (bazel-lane assembly is not
+  implemented).
 
 ## Runner Policy
 
@@ -314,6 +421,7 @@ task images:sync-pins CHECK=true      # report dockerfileSha256 drift (no writes
 task images:assemble                  # verify assembly for every upstream image
 task images:test                      # fixture-based self-checks for the scripts
 task images:build APP=images/caddy-distroless-base   # local smoke build (needs docker)
+task images:bazel APP=images/yt-dlp    # local bazel-lane build (needs bazel via mise)
 ```
 
 `task images:build` assembles remote Dockerfile bases first for images with

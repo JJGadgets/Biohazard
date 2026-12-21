@@ -10,6 +10,9 @@ on:
       - "images/**"
       - ".github/scripts/images/**"
       - ".github/workflows/images-*"
+      - "MODULE.bazel" # bazel deps and pinned artifacts (bumps must rebuild)
+      - "MODULE.bazel.lock" # lockfile drift rebuilds too
+      - ".bazelversion" # bazel version pin
   workflow_dispatch:
     inputs:
       appsToBuild:

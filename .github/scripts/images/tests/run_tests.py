@@ -168,6 +168,26 @@ channels:
 """
 
 
+# Bazel lane definition (ADR-0009 decision 3): build.target is a Bazel label, no Dockerfile.
+BAZEL_YAML = """---
+app: bazeldemo
+base: false
+build:
+  type: bazel
+  target: //images/bazeldemo:bazeldemo
+  platforms:
+    - linux/amd64
+    - linux/arm64
+version:
+  pinned: "1.0.0"
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false
+"""
+
+
 def write(path, content, mode=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
@@ -193,6 +213,8 @@ def make_fixture(root):
     annotated = os.path.join(root, "images/annotated")
     write(os.path.join(annotated, "image.yaml"), ANNOTATED_YAML)
     write(os.path.join(annotated, "Dockerfile"), "FROM scratch\n")
+    bazeldemo = os.path.join(root, "images/bazeldemo")
+    write(os.path.join(bazeldemo, "image.yaml"), BAZEL_YAML)
 
 
 def run(argv, cwd=None, env=None):
@@ -333,7 +355,7 @@ def test_prepare_matrix(root):
         return
     matrices = json.loads(result.stdout.decode())
     images = {image["name"]: image for image in matrices["images"]}
-    check("prepare: expected image names", set(images) == {"alpha", "annotated", "baseimg", "baseimg-beta", "gamma-tool"}, sorted(images))
+    check("prepare: expected image names", set(images) == {"alpha", "annotated", "baseimg", "baseimg-beta", "gamma-tool", "bazeldemo"}, sorted(images))
     check("prepare: stable channel publishes as <app>", "baseimg" in images and "baseimg-beta" in images)
     check("prepare: script version resolved", images["baseimg"]["version"] == "9.9.9", images["baseimg"])
     check("prepare: pkgver resolved", images["baseimg"]["pkgver"] == "7", images["baseimg"])
@@ -363,6 +385,72 @@ def test_prepare_filters(root):
     check("prepare: --channels filter keeps non-stable naming", {i["name"] for i in matrices["images"]} == {"baseimg-beta"})
     result = run([sys.executable, PREPARE, "--root", root, "--apps", "nope"])
     check("prepare: unknown app fails", result.returncode == 1, result.stderr.decode())
+
+
+def test_bazel_lane(root):
+    result = run([sys.executable, VALIDATE, root])
+    check("validate: bazel definition passes", result.returncode == 0, result.stderr.decode())
+    result = run([sys.executable, PREPARE, "--root", root, "--apps", "all"])
+    check("prepare: bazel lane exits 0", result.returncode == 0, result.stderr.decode())
+    if result.returncode != 0:
+        return
+    matrices = json.loads(result.stdout.decode())
+    bazel = {i["name"]: i for i in matrices["bazelImages"]}
+    check("prepare: bazel image in bazelImages", set(bazel) == {"bazeldemo"}, sorted(bazel))
+    check("prepare: bazel target passthrough", bazel["bazeldemo"]["target"] == "//images/bazeldemo:bazeldemo")
+    check("prepare: bazel build_type passthrough", bazel["bazeldemo"]["build_type"] == "bazel")
+    check("prepare: bazel keeps rolling + version tags", bazel["bazeldemo"]["tags"] == ["rolling", "1.0.0"])
+    check("prepare: bazel keeps platform list", bazel["bazeldemo"]["platforms"] == ["linux/amd64", "linux/arm64"])
+    check("prepare: bazel images leave the per-platform matrix", not any(p["name"] == "bazeldemo" for p in matrices["imagePlatforms"]))
+    check("prepare: dockerfile images keep build_type", all(i["build_type"] == "dockerfile" for i in matrices["images"] if i["name"] != "bazeldemo"))
+
+
+def test_validate_bazel_failures(root, tmp):
+    bad = os.path.join(tmp, "bazelbad")
+    os.makedirs(os.path.join(bad, "images/nobazel"))
+    write(os.path.join(bad, "images/nobazel", "image.yaml"), """---
+app: nobazel
+base: false
+build:
+  type: bazel
+  platforms:
+    - linux/amd64
+version:
+  pinned: "1.0.0"
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false
+""")
+    result = run([sys.executable, VALIDATE, bad])
+    check("validate: rejects bazel without target", result.returncode == 1 and b"build.target is required" in result.stderr, result.stderr.decode())
+    bad2 = os.path.join(tmp, "bazelup")
+    os.makedirs(os.path.join(bad2, "images/upbazel"))
+    write(os.path.join(bad2, "images/upbazel", "image.yaml"), """---
+app: upbazel
+base: false
+build:
+  type: bazel
+  target: //images/upbazel:upbazel
+  platforms:
+    - linux/amd64
+  upstream:
+    repository: https://github.com/owner/repo
+    ref: main
+    commit: 0000000000000000000000000000000000000000
+    dockerfile: Dockerfile
+    dockerfileSha256: 0000000000000000000000000000000000000000000000000000000000000000
+version:
+  pinned: "1.0.0"
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false
+""")
+    result = run([sys.executable, VALIDATE, bad2])
+    check("validate: rejects bazel with upstream", result.returncode == 1 and b"build.upstream requires build.type dockerfile" in result.stderr, result.stderr.decode())
 
 
 def test_changed_images(root, tmp):
@@ -932,6 +1020,8 @@ def main():
         test_validate_name_collisions(root, tmp)
         test_prepare_matrix(root)
         test_prepare_filters(root)
+        test_bazel_lane(root)
+        test_validate_bazel_failures(root, tmp)
         test_changed_images(root, tmp)
         test_fixture_self_consistency()
         test_validate_optional_dockerfile(root, tmp)
