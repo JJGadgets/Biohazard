@@ -182,12 +182,20 @@ jobs:
           if [[ "$PUSH" == "true" ]]; then
             image_name="ghcr.io/${LOWERCASE_REPO_OWNER}/${{ matrix.image.name }}"
             outputs="type=image,name=${image_name},push-by-digest=true,name-canonical=true,push=true"
+            sbom="true" # attestations ride on the pushed artifact only
+            provenance="mode=max"
           else
             image_name="ghcr.io/${LOWERCASE_REPO_OWNER}/${{ matrix.image.name }}:zztesting"
             outputs="type=docker,name=${image_name},push=false"
+            sbom="" # empty keeps the buildx command free of --attest flags; the docker exporter cannot carry attestations
+            provenance=""
           fi
-          echo "image_name=${image_name}" >> "$GITHUB_OUTPUT"
-          echo "outputs=${outputs}" >> "$GITHUB_OUTPUT"
+          {
+            echo "image_name=${image_name}"
+            echo "outputs=${outputs}"
+            echo "sbom=${sbom}"
+            echo "provenance=${provenance}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build image
         id: build
@@ -203,8 +211,8 @@ jobs:
             CHANNEL=${{ matrix.image.channel }}
             BUILDKIT_SBOM_SCAN_CONTEXT=true
             BUILDKIT_SBOM_SCAN_STAGE=true
-          sbom: true
-          provenance: mode=max
+          sbom: ${{ steps.outputs.outputs.sbom }} # gated on the push lane; the local docker exporter cannot carry attestations
+          provenance: ${{ steps.outputs.outputs.provenance }} # gated on the push lane; the local docker exporter cannot carry attestations
           outputs: ${{ steps.outputs.outputs.outputs }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
