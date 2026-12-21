@@ -84,13 +84,12 @@ Validation: `task images:validate` (or
 Two supported forms, exactly one per image:
 
 1. **Renovate annotation pin** (preferred when the source is a Renovate
-   datasource). Put the annotation on the line above the pinned value:
-
-   ```yaml
-   version:
-     # renovate: datasource=github-releases depName=owner/repo
-     pinned: "1.2.3"
-   ```
+   datasource). Add a comment line directly above the pinned value that
+   starts with `# renovate:` and carries two keys: `datasource` set to the
+   Renovate datasource name, and `depName` set to the dependency
+   (`owner/repo` on GitHub). Put the version as a quoted `pinned:` value
+   on the line directly below the annotation. See
+   `kube/deploy/apps/cinny/image/image.yaml` for a working example.
 
    The existing generic annotation custom manager (`.renovaterc.json5`,
    `managerFilePatterns: ["/.*/"]`) consumes this format from any file, so
