@@ -215,6 +215,17 @@
       "matchUpdateTypes": ["major", "minor", "patch", "digest"],
       "automerge": true,
       "automergeType": "branch"
+    },
+    {
+      "description": "Image build definitions: no automerge (overrides the apps automerge rule above)",
+      "matchFileNames": ["/(^|/)images?(/[^/]+)?/image\\.yaml$/"],
+      "automerge": false // no groupName: per-dep PRs keep bumps isolated; these pins change what images get built (ADR-0011)
+    },
+    {
+      "description": "Image build Dockerfiles: no automerge for version bumps",
+      "matchFileNames": ["/(^|/)images?(/[^/]+)?/Dockerfile$/"],
+      "matchUpdateTypes": ["major", "minor", "patch"], // digest updates keep automerge (ADR-0011)
+      "automerge": false
     }
   ]
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fixture-based self-checks for the image build scripts (validate/prepare/changed_images).
+"""Fixture-based self-checks for the image build scripts (validate/prepare/changed_images)
+and the Renovate git-refs customManager regex mirror (HLT-2, ADR-0011).
 
 Runs offline: fixture images use version.pinned literals and stub ci scripts,
 so no network calls are made. Plain Python 3, no test framework. Run via:
@@ -8,6 +9,7 @@ task images:test  (or python3 .github/scripts/images/tests/run_tests.py)
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +19,19 @@ SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VALIDATE = os.path.join(SCRIPTS_DIR, "validate.py")
 PREPARE = os.path.join(SCRIPTS_DIR, "prepare.py")
 CHANGED = os.path.join(SCRIPTS_DIR, "changed_images.py")
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(SCRIPTS_DIR)))  # repo root
+
+# Mirror of the git-refs customManager regexes in .renovate/customManagers.json5
+# (JS/RE2 flavor); test_renovate_git_refs_manager asserts the two stay in sync.
+GIT_REFS_JS_PATTERN = (
+    r"(?m)^[ \t]*upstream:[ \t]*(?:#[^\n]*)?\n"
+    r"[ \t]*repository:[ \t]*https://github\.com/(?<depName>[\w.-]+(?:/[\w.-]+)+)"
+    r"[ \t]*(?:#[^\n]*)?\n"
+    r"[ \t]*ref:[ \t]*(?<ref>[\w./+-]+)"
+    r"[ \t]*(?:#[^\n]*)?\n"
+    r"[ \t]*commit:[ \t]*(?<currentDigest>[a-f0-9]{40})\b"
+)
+GIT_REFS_FILE_PATTERN = r"(^|/)images?(/[^/]+)?/image\.yaml$"
 
 FAILURES = []
 
@@ -92,6 +107,26 @@ channels:
       enabled: false
 """
 
+# Annotation form from docs/images.md: the pinned path with a Renovate comment line above it.
+ANNOTATED_YAML = """---
+app: annotated
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+version:
+  # renovate: datasource=github-releases depName=owner/repo
+  pinned: "1.2.3"
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false
+"""
+
 
 def write(path, content, mode=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -115,6 +150,9 @@ def make_fixture(root):
     gamma = os.path.join(root, "kube/deploy/apps/gamma/image/gamma-tool")
     write(os.path.join(gamma, "image.yaml"), GAMMA_YAML)
     write(os.path.join(gamma, "Dockerfile"), "FROM scratch\n")
+    annotated = os.path.join(root, "images/annotated")
+    write(os.path.join(annotated, "image.yaml"), ANNOTATED_YAML)
+    write(os.path.join(annotated, "Dockerfile"), "FROM scratch\n")
 
 
 def run(argv, cwd=None, env=None):
@@ -255,11 +293,12 @@ def test_prepare_matrix(root):
         return
     matrices = json.loads(result.stdout.decode())
     images = {image["name"]: image for image in matrices["images"]}
-    check("prepare: expected image names", set(images) == {"alpha", "baseimg", "baseimg-beta", "gamma-tool"}, sorted(images))
+    check("prepare: expected image names", set(images) == {"alpha", "annotated", "baseimg", "baseimg-beta", "gamma-tool"}, sorted(images))
     check("prepare: stable channel publishes as <app>", "baseimg" in images and "baseimg-beta" in images)
     check("prepare: script version resolved", images["baseimg"]["version"] == "9.9.9", images["baseimg"])
     check("prepare: pkgver resolved", images["baseimg"]["pkgver"] == "7", images["baseimg"])
     check("prepare: pinned version kept", images["alpha"]["version"] == "1.2.3")
+    check("prepare: annotated pinned version kept", images["annotated"]["version"] == "1.2.3")
     check("prepare: semver truncation tags", images["alpha"]["tags"] == ["rolling", "1.2.3", "1.2", "1"], images["alpha"]["tags"])
     check("prepare: rolling + version tags", images["gamma-tool"]["tags"] == ["rolling", "4.5.6"])
     platforms = {(p["name"], p["platform"]): p for p in matrices["imagePlatforms"]}
@@ -323,6 +362,118 @@ def test_changed_images(root, tmp):
     check("changed: pipeline change marks all", data == {"images": [], "all": True}, data)
 
 
+def test_renovate_git_refs_manager():
+    """Offline checks for the git-refs customManager regexes mirrored above (HLT-2, ADR-0011)."""
+    # Drift guard: .renovate/customManagers.json5 must contain the mirrored regexes verbatim (JSON5-escaped).
+    config_path = os.path.join(ROOT, ".renovate", "customManagers.json5")
+    with open(config_path, "r", encoding="utf-8") as handle:
+        config_text = handle.read()
+    check("renovate: config contains mirrored matchStrings regex", GIT_REFS_JS_PATTERN.replace("\\", "\\\\") in config_text)
+    check("renovate: config contains mirrored file pattern", GIT_REFS_FILE_PATTERN.replace("\\", "\\\\") in config_text)
+    # Python mirror of the JS regex: (?<name> becomes (?P<name>); re.ASCII keeps \w ASCII-only like RE2.
+    pattern = re.compile(GIT_REFS_JS_PATTERN.replace("(?<", "(?P<"), re.ASCII)
+    file_pattern = re.compile(GIT_REFS_FILE_PATTERN, re.ASCII)
+    sha = "a" * 40
+    valid_block = (
+        "build:\n"
+        "  upstream:\n"
+        "    repository: https://github.com/owner/repo\n"
+        "    ref: main\n"
+        f"    commit: {sha}\n"
+        "    dockerfile: Dockerfile\n"
+    )
+    match = pattern.search(valid_block)
+    check("renovate: valid upstream block matches", match is not None)
+    if match:
+        check("renovate: depName captured", match.group("depName") == "owner/repo", match.group("depName"))
+        check("renovate: ref captured", match.group("ref") == "main", match.group("ref"))
+        check("renovate: commit captured", match.group("currentDigest") == sha, match.group("currentDigest"))
+    trailing_comments = (
+        "build:\n"
+        "  upstream:\n"
+        "    repository: https://github.com/owner/repo # note\n"
+        "    ref: main # note\n"
+        f"    commit: {sha} # 40-hex\n"
+    )
+    check("renovate: trailing comments tolerated", pattern.search(trailing_comments) is not None)
+    missing_commit = (
+        "build:\n"
+        "  upstream:\n"
+        "    repository: https://github.com/owner/repo\n"
+        "    ref: main\n"
+        "    dockerfile: Dockerfile\n"
+    )
+    check("renovate: missing commit does not match", pattern.search(missing_commit) is None)
+    short_sha = (
+        "build:\n"
+        "  upstream:\n"
+        "    repository: https://github.com/owner/repo\n"
+        "    ref: main\n"
+        f"    commit: {'a' * 39}\n"
+    )
+    check("renovate: short sha does not match", pattern.search(short_sha) is None)
+    long_sha = (
+        "build:\n"
+        "  upstream:\n"
+        "    repository: https://github.com/owner/repo\n"
+        "    ref: main\n"
+        f"    commit: {'a' * 41}\n"
+    )
+    check("renovate: 41-hex sha does not match", pattern.search(long_sha) is None)
+    prefixed_key = (
+        "build:\n"
+        "  auto-upstream:\n"
+        "    repository: https://github.com/owner/repo\n"
+        "    ref: main\n"
+        f"    commit: {sha}\n"
+    )
+    check("renovate: key ending in upstream does not match", pattern.search(prefixed_key) is None)
+    bad_sha = (
+        "build:\n"
+        "  upstream:\n"
+        "    repository: https://github.com/owner/repo\n"
+        "    ref: main\n"
+        f"    commit: {'g' * 40}\n"
+    )
+    check("renovate: non-hex sha does not match", pattern.search(bad_sha) is None)
+    missing_ref = (
+        "build:\n"
+        "  upstream:\n"
+        "    repository: https://github.com/owner/repo\n"
+        f"    commit: {sha}\n"
+    )
+    check("renovate: missing ref does not match", pattern.search(missing_ref) is None)
+    commented_out = (
+        "build:\n"
+        "  # upstream:\n"
+        "  #   repository: https://github.com/owner/repo\n"
+        "  #   ref: main\n"
+        f"  #   commit: {sha}\n"
+    )
+    check("renovate: commented-out block does not match", pattern.search(commented_out) is None)
+    for rel in (
+        "kube/deploy/apps/cinny/image/image.yaml",
+        "kube/deploy/apps/media/navidrome/image/musepack/image.yaml",
+        "images/caddy-distroless-base/image.yaml",
+    ):
+        check(f"renovate: file pattern matches {rel}", file_pattern.search(rel) is not None)
+    for rel in (
+        "kube/deploy/apps/cinny/app/hr.yaml",
+        "kube/deploy/apps/cinny/image/ci/goss.yaml",
+        "images/caddy-distroless-base/Dockerfile",
+        "images/README.md",
+        "docs/images.md",
+    ):
+        check(f"renovate: file pattern skips {rel}", file_pattern.search(rel) is None)
+    # Every real image definition must be covered by the manager file pattern.
+    sys.path.insert(0, SCRIPTS_DIR)
+    import validate as validate_module
+    discovered = validate_module.discover_images(ROOT)
+    check("renovate: real image.yaml files discovered", len(discovered) >= 3, discovered)
+    uncovered = [rel for rel in discovered if file_pattern.search(rel) is None]
+    check("renovate: all real image.yaml covered", not uncovered, uncovered)
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="images-tests-")
     try:
@@ -337,6 +488,7 @@ def main():
         test_prepare_matrix(root)
         test_prepare_filters(root)
         test_changed_images(root, tmp)
+        test_renovate_git_refs_manager()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if FAILURES:

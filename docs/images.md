@@ -90,7 +90,11 @@ Two supported forms, exactly one per image:
 
    The existing generic annotation custom manager (`.renovaterc.json5`,
    `managerFilePatterns: ["/.*/"]`) consumes this format from any file, so
-   no new Renovate config is needed (ADR-0011).
+   no new Renovate config is needed (ADR-0011). Keep the annotation and the
+   pinned line adjacent, with no trailing comment on either line: the
+   extraction regex reads the quoted value on the line directly below the
+   annotation. Version bumps found this way get human review (no automerge);
+   digest bumps of already-published images stay automerge-safe (ADR-0011).
 
 2. **Script pin** for exotic sources Renovate cannot track (Codeberg/GitLab
    hosts, date-based versions, custom APIs): keep a `ci/latest.sh` detector
