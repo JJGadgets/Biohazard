@@ -1,0 +1,18 @@
+---
+# Phanpy web client served by the shared caddy-distroless-base image.
+app: phanpy
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+    - linux/arm64
+version:
+  script: ci/latest.sh # date-style release tag; semver cannot compare it
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

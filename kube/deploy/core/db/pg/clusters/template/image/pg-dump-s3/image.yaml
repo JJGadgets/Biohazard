@@ -1,0 +1,18 @@
+---
+# PostgreSQL dump image for encrypted R2 backups.
+app: pg-dump-s3
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+    - linux/arm64
+version:
+  script: ci/latest.sh # fixed rolling version
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

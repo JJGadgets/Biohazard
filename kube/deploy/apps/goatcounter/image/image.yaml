@@ -1,0 +1,19 @@
+---
+# GoatCounter web analytics server image.
+app: goatcounter
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+    - linux/arm64
+version:
+  # renovate: datasource=github-releases depName=arp242/goatcounter
+  pinned: "2.7.0"
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

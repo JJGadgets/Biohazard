@@ -179,6 +179,43 @@ mechanism is proven by the synthetic fixture at
 `.github/scripts/images/tests/fixtures/upstream-demo/` (never discovered by
 `validate.py`/`prepare.py`, never built by CI; see `tests/fixtures/README.md`).
 
+**lean-lsp-mcp migration deferral (HLT-4).** The phase-2 bulk migration deferred
+`apps/lean-lsp-mcp` from JJGadgets/containers; it stays there until the image
+becomes buildable. Evidence: the containers-repo Dockerfile is an as-is upstream
+snapshot whose COPY lines reference six paths (`docker/refresh_ensurepip.py`,
+`pyproject.toml`, `README.md`, `uv.lock`, `src/`, `docker/entrypoint.sh`). Five
+of the six exist neither under `apps/lean-lsp-mcp/` nor at the containers repo
+root; `README.md` exists only at the containers repo root, and it is the
+containers repo's own README, not the app's. The image is not buildable in-repo
+under the old repo-root context or the new per-image-dir context. The upstream
+latest release (v0.33.0, verified 2026-12-21 via the GitHub API) has zero release
+assets, so no release artifact exists to pin by SHA-256. A source-tarball
+restructure would need a per-version sha256 pin with no refresh mechanism in the
+build system (build args carry only VERSION/PKGVER/REVISION/CHANNEL; sync-pins
+covers only `build.upstream.dockerfileSha256`), so every version bump would fail
+the build until a human recomputed the hash. Revisit when the upstream Dockerfile
+is self-contained or ships a release artifact.
+
+**elk migration deferral (HLT-4).** The phase-2 bulk migration deferred `elk`
+(recovered from the containers repo's `.archive/apps/elk/`); no elk image builds
+from this repo until the build is viable. Evidence (verified 2026-12-21): the
+archived Dockerfile git-clones the upstream repo at the pinned version and COPYs
+`/build/.npmrc` and `/build/patches` from that clone; both paths exist at v0.16.0
+but are missing at v1.0.1 (the current latest release, GitHub API), so the
+definition is build-red at any version Renovate would propose. The
+remote-Dockerfile-base route (ADR-0010) was also assessed and rejected: the
+current upstream Dockerfile (elk-zone/elk at commit
+`8b6ffc779891afa4282fd50545e90719a5e575b7`, raw-file sha256
+`ade14d28b2976655c7a1f94515f1f6c86c286cc0dc3fed7c2469086c2fb2e1de`) is not
+self-contained — it COPYs `package.json`, `pnpm-workspace.yaml`,
+`pnpm-lock.yaml`, and the source tree (`COPY . ./`) from the build context, while
+the remote-base mechanism delivers only the Dockerfile bytes with the image dir
+as context. Pinning 0.16.0 is not an option either: the github-releases
+annotation would be proposed back to 1.0.1 by Renovate. Meanwhile the live
+consumer (`kube/deploy/apps/elk/app/hr.yaml`) stays on its
+`elk:0.16.0@sha256:c16ee...` digest pin. Revisit when upstream ships a
+self-contained Dockerfile or a pinned release artifact.
+
 ## Build Flow
 
 Workflows: `images-build.yaml` (reusable pipeline), `images-pr.yaml`,

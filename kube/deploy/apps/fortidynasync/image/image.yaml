@@ -1,0 +1,19 @@
+---
+# FortiDynaSync tool image for the fortidynasync app.
+app: fortidynasync
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+    - linux/arm64
+version:
+  # renovate: datasource=github-releases depName=JJGadgets/FortiDynaSync
+  pinned: "0.0.3"
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false
