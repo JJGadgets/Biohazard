@@ -28,8 +28,10 @@ spec:
         labels:
           egress.home.arpa/apiserver: allow # proxy attaches to pods via API server SPDY
           ingress.internal/toolhive: allow # opts proxy pod into VMCP ingress CCNP
-          dns.home.arpa/l7: "true"
   podTemplateSpec:
+    metadata:
+      labels:
+        dns.home.arpa/l7: "true"
     spec:
       runtimeClassName: gvisor
       automountServiceAccountToken: false
