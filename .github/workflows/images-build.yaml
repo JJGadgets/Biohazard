@@ -113,12 +113,54 @@ jobs:
           if [[ -z "${{ matrix.image.platform }}" || "${{ matrix.image.platform }}" == "null" ]]; then echo "matrix.image.platform is empty" >&2; exit 1; fi
           echo "${{ matrix.image.name }}" | grep -E '^[a-zA-Z0-9_.-]+$' >/dev/null || { echo "Image Name is invalid" >&2; exit 1; }
 
-      - name: Guard remote Dockerfile bases # assembly lands in a later phase; never build wrong content silently
-        if: ${{ matrix.image.upstream != null }}
+      - name: Guard bazel remote Dockerfile bases # bazel-lane assembly is out of scope until HLT-5; never build wrong content silently
+        if: ${{ matrix.image.upstream != null && matrix.image.build_type == 'bazel' }}
+        env:
+          IMAGE_NAME: ${{ matrix.image.name }}
         shell: bash
         run: |
-          echo "::error::Image ${{ matrix.image.name }} declares build.upstream (remote Dockerfile base). Remote assembly is not implemented yet; build aborted by design."
+          echo "::error::Image ${IMAGE_NAME} declares build.upstream with build.type bazel; remote Dockerfile assembly for the bazel lane is not implemented yet (HLT-5). Build aborted by design."
           exit 1
+
+      - name: Setup Python # remote Dockerfile assembly needs python + PyYAML
+        if: ${{ matrix.image.upstream != null }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+
+      - name: Install Python requirements
+        if: ${{ matrix.image.upstream != null }}
+        shell: bash
+        run: pip install -r .github/scripts/images/requirements.txt
+
+      - name: Assemble remote Dockerfile base # fetch at the pinned commit, verify sha256, apply patches, append local stages (ADR-0010)
+        if: ${{ matrix.image.upstream != null }}
+        env:
+          IMAGE_DIR: ${{ matrix.image.dir }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$IMAGE_DIR" ]]; then echo "matrix.image.dir is empty" >&2; exit 1; fi
+          python3 .github/scripts/images/assemble_remote.py --image-dir "$IMAGE_DIR"
+
+      - name: Select Dockerfile path # assembled base for upstream images, local Dockerfile otherwise
+        id: dockerfile
+        env:
+          UPSTREAM: ${{ toJSON(matrix.image.upstream) }}
+          IMAGE_DIR: ${{ matrix.image.dir }}
+          LOCAL_DOCKERFILE: ${{ matrix.image.dockerfile }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$UPSTREAM" != "null" ]]; then
+            if [[ ! -f "${IMAGE_DIR}/.build/Dockerfile" ]]; then
+              echo "::error::assembled Dockerfile is missing for ${IMAGE_DIR}; the assembly step did not run or failed" >&2
+              exit 1
+            fi
+            echo "path=${IMAGE_DIR}/.build/Dockerfile" >> "$GITHUB_OUTPUT"
+          else
+            echo "path=${LOCAL_DOCKERFILE}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Login to GitHub Container Registry
         if: ${{ inputs.pushImages }}
@@ -152,7 +194,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.image.context }} # per-image-dir context, fixes the old repo-wide-context TODO
-          file: ${{ matrix.image.dockerfile }}
+          file: ${{ steps.dockerfile.outputs.path }} # assembled .build/Dockerfile for upstream images; the file stays inside the context
           platforms: ${{ matrix.image.platform }}
           build-args: |-
             VERSION=${{ matrix.image.version }}

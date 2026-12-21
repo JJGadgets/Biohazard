@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Fixture-based self-checks for the image build scripts (validate/prepare/changed_images)
-and the Renovate git-refs customManager regex mirror (HLT-2, ADR-0011).
+"""Fixture-based self-checks for the image build scripts (validate/prepare/changed_images/
+assemble_remote/sync_pins) and the Renovate git-refs customManager regex mirror
+(HLT-2, ADR-0011).
 
-Runs offline: fixture images use version.pinned literals and stub ci scripts,
-so no network calls are made. Plain Python 3, no test framework. Run via:
+Runs offline: fixture images use version.pinned literals and stub ci scripts, and
+the remote-Dockerfile tests use the --fetch-override test seam, so no network
+calls are made. The live upstream test (IMAGE_LIVE_TEST=1) is the only network
+path and is skipped by default. Plain Python 3, no test framework. Run via:
 task images:test  (or python3 .github/scripts/images/tests/run_tests.py)
 """
 
+import hashlib
 import json
 import os
 import re
@@ -19,7 +23,43 @@ SCRIPTS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VALIDATE = os.path.join(SCRIPTS_DIR, "validate.py")
 PREPARE = os.path.join(SCRIPTS_DIR, "prepare.py")
 CHANGED = os.path.join(SCRIPTS_DIR, "changed_images.py")
+ASSEMBLE = os.path.join(SCRIPTS_DIR, "assemble_remote.py")
+SYNC_PINS = os.path.join(SCRIPTS_DIR, "sync_pins.py")
+FIXTURES = os.path.join(SCRIPTS_DIR, "tests", "fixtures")
+UPSTREAM_DEMO = os.path.join(FIXTURES, "upstream-demo")
+UPSTREAM_DEMO_REMOTE = os.path.join(UPSTREAM_DEMO, "remote", "upstream-Dockerfile")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(SCRIPTS_DIR)))  # repo root
+
+TASKFILE = os.path.join(ROOT, ".taskfiles", "images", "Taskfile.dist.yaml")
+# Mirror of the upstream-detection one-liner in .taskfiles/images/Taskfile.dist.yaml images:build.
+TASK_BUILD_DETECT = 'import sys,yaml; meta=yaml.safe_load(open(sys.argv[1])) or {}; build=meta.get("build") or {}; sys.exit(0 if build.get("upstream") else 1)'
+
+# Live upstream test target (env-gated): small, stable public Dockerfile at a pinned commit.
+LIVE_REPO = "pypiserver/pypiserver"
+LIVE_COMMIT = "066bc8b39ae9dd8890302f10e5e0c62b07489419"
+LIVE_DOCKERFILE = "Dockerfile"
+LIVE_IMAGE_YAML = """---
+app: live-demo
+base: false
+build:
+  type: dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+  upstream:
+    repository: https://github.com/pypiserver/pypiserver
+    ref: main
+    commit: 066bc8b39ae9dd8890302f10e5e0c62b07489419
+    dockerfile: Dockerfile
+    dockerfileSha256: {sha}
+version:
+  pinned: "0.0.0"
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false
+"""
 
 # Mirror of the git-refs customManager regexes in .renovate/customManagers.json5
 # (JS/RE2 flavor); test_renovate_git_refs_manager asserts the two stay in sync.
@@ -362,6 +402,408 @@ def test_changed_images(root, tmp):
     check("changed: pipeline change marks all", data == {"images": [], "all": True}, data)
 
 
+def read_text(path):
+    with open(path, "r", encoding="utf-8") as handle:
+        return handle.read()
+
+
+def read_bytes(path):
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def remote_sha():
+    # Real sha256 of the fixture's simulated upstream Dockerfile content.
+    return hashlib.sha256(read_bytes(UPSTREAM_DEMO_REMOTE)).hexdigest()
+
+
+def fixture_copy(tmp, name):
+    dest = os.path.join(tmp, name)
+    shutil.copytree(UPSTREAM_DEMO, dest)
+    return dest
+
+
+def edit_yaml(image_dir, old, new):
+    path = os.path.join(image_dir, "image.yaml")
+    text = read_text(path)
+    assert old in text, f"fixture drift: {old!r} not in image.yaml"
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text.replace(old, new, 1))
+
+
+def test_fixture_self_consistency():
+    # The fixture pin must equal the real sha256 of the simulated remote file.
+    pinned = re.search(r"dockerfileSha256: ([a-f0-9]{64})", read_text(os.path.join(UPSTREAM_DEMO, "image.yaml")))
+    check("fixture: pin matches simulated remote content",
+          pinned is not None and pinned.group(1) == remote_sha(),
+          f"pinned={pinned.group(1) if pinned else None} actual={remote_sha()}")
+
+
+def test_assemble_ok(tmp):
+    image_dir = fixture_copy(tmp, "assemble-ok")
+    result = run([sys.executable, ASSEMBLE, "--image-dir", image_dir, "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("assemble: exit 0 on hash match", result.returncode == 0, output)
+    assembled = read_text(os.path.join(image_dir, ".build", "Dockerfile"))
+    check("assemble: patch applied in order", "patched-marker" in assembled and "upstream-marker" not in assembled, assembled)
+    check("assemble: local append stage applied", "local-append-marker" in assembled, assembled)
+    check("assemble: summary names upstream repo@commit",
+          "fixture-owner/fixture-repo@0123456789abcdef0123456789abcdef01234567" in result.stdout.decode(),
+          result.stdout.decode())
+    check("assemble: summary reports sha256 verified", f"sha256 verified: {remote_sha()}" in result.stdout.decode(), result.stdout.decode())
+
+
+def test_assemble_hash_mismatch(tmp):
+    image_dir = fixture_copy(tmp, "assemble-mismatch")
+    wrong = "c" * 64
+    assert wrong != remote_sha()
+    edit_yaml(image_dir, f"dockerfileSha256: {remote_sha()}", f"dockerfileSha256: {wrong}")
+    result = run([sys.executable, ASSEMBLE, "--image-dir", image_dir, "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("assemble: hash mismatch aborts (fail-closed)", result.returncode != 0, output)
+    check("assemble: mismatch message names both hashes", wrong in output and remote_sha() in output, output)
+
+
+def test_assemble_patch_failure(tmp):
+    image_dir = fixture_copy(tmp, "assemble-badpatch")
+    patch_path = os.path.join(image_dir, "patches", "01_demo.patch")
+    text = read_text(patch_path)
+    assert "-RUN echo upstream-marker" in text
+    with open(patch_path, "w", encoding="utf-8") as handle:
+        handle.write(text.replace("-RUN echo upstream-marker", "-RUN echo nope", 1))
+    result = run([sys.executable, ASSEMBLE, "--image-dir", image_dir, "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("assemble: patch context mismatch aborts", result.returncode != 0 and "01_demo.patch" in output, output)
+
+
+def test_assemble_guards(tmp):
+    cases = {
+        "dockerfile path traversal": (("    dockerfile: Dockerfile\n", "    dockerfile: ../escape\n"), "safe relative path"),
+        "patch path traversal": (("      - patches/01_demo.patch", "      - ../escape.patch"), "safe relative path"),
+        "non-github repository": (("https://github.com/fixture-owner", "https://gitlab.com/fixture-owner"), "github.com"),
+        "malformed sha256": ((f"dockerfileSha256: {remote_sha()}", "dockerfileSha256: not-a-hash"), "64-hex"),
+    }
+    for label, ((old, new), expected) in cases.items():
+        image_dir = fixture_copy(tmp, "guard-" + label.replace(" ", "-"))
+        edit_yaml(image_dir, old, new)
+        result = run([sys.executable, ASSEMBLE, "--image-dir", image_dir, "--fetch-override", UPSTREAM_DEMO_REMOTE])
+        output = result.stdout.decode() + result.stderr.decode()
+        check(f"assemble: rejects {label}", result.returncode != 0 and expected in output, output)
+    # A commented-out upstream block is not an upstream block.
+    image_dir = fixture_copy(tmp, "guard-commented")
+    text = read_text(os.path.join(image_dir, "image.yaml"))
+    start = text.index("  upstream:\n")
+    end = text.index("version:\n")
+    commented = "".join("# " + line if line.strip() else line for line in text[start:end].splitlines(keepends=True))
+    with open(os.path.join(image_dir, "image.yaml"), "w", encoding="utf-8") as handle:
+        handle.write(text[:start] + commented + text[end:])
+    result = run([sys.executable, ASSEMBLE, "--image-dir", image_dir, "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("assemble: rejects commented-out upstream block", result.returncode != 0 and "no build.upstream block" in output, output)
+
+
+def test_assemble_check_mode(tmp):
+    image_dir = fixture_copy(tmp, "assemble-check")
+    result = run([sys.executable, ASSEMBLE, "--image-dir", image_dir, "--check", "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("assemble: --check exits 0 when in sync", result.returncode == 0 and "assemble-check: OK" in output, output)
+    check("assemble: --check still writes the assembled file", os.path.isfile(os.path.join(image_dir, ".build", "Dockerfile")), output)
+    edit_yaml(image_dir, f"dockerfileSha256: {remote_sha()}", f"dockerfileSha256: {'e' * 64}")
+    result = run([sys.executable, ASSEMBLE, "--image-dir", image_dir, "--check", "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    check("assemble: --check fails closed on drift", result.returncode != 0, result.stdout.decode() + result.stderr.decode())
+
+
+def test_assemble_out(tmp):
+    image_dir = fixture_copy(tmp, "assemble-out")
+    out = os.path.join(tmp, "custom-Dockerfile")
+    result = run([sys.executable, ASSEMBLE, "--image-dir", image_dir, "--out", out, "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    check("assemble: --out writes the custom path",
+          result.returncode == 0 and os.path.isfile(out) and "patched-marker" in read_text(out),
+          result.stdout.decode() + result.stderr.decode())
+
+
+def test_sync_zero_upstream(root):
+    # The shared fixture repo has no upstream blocks: a no-op everywhere.
+    result = run([sys.executable, SYNC_PINS, "--root", root, "--check"])
+    check("sync: zero upstream repos exit 0 (--check)", result.returncode == 0, result.stdout.decode() + result.stderr.decode())
+    check("sync: zero upstream repos report no-op", b"nothing to do" in result.stdout, result.stdout.decode())
+    result = run([sys.executable, SYNC_PINS, "--root", root])
+    check("sync: zero upstream repos exit 0 (write)", result.returncode == 0, result.stdout.decode() + result.stderr.decode())
+
+
+def test_sync_pins(tmp):
+    repo = os.path.join(tmp, "sync-repo")
+    os.makedirs(os.path.join(repo, "images"))
+    shutil.copytree(UPSTREAM_DEMO, os.path.join(repo, "images", "upstream-demo"))
+    image_yaml = os.path.join(repo, "images", "upstream-demo", "image.yaml")
+    result = run([sys.executable, SYNC_PINS, "--root", repo, "--check", "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("sync: correct pin reports no drift", result.returncode == 0 and "IN SYNC" in output, output)
+    # Wrong pin: drift detected by --check, refreshed by write mode.
+    wrong = "d" * 64
+    assert wrong != remote_sha()
+    original = read_text(image_yaml)
+    with open(image_yaml, "w", encoding="utf-8") as handle:
+        handle.write(original.replace(f"dockerfileSha256: {remote_sha()}", f"dockerfileSha256: {wrong}", 1))
+    result = run([sys.executable, SYNC_PINS, "--root", repo, "--check", "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("sync: wrong pin detected as drift", result.returncode == 1 and "DRIFT" in output and wrong in output and remote_sha() in output, output)
+    result = run([sys.executable, SYNC_PINS, "--root", repo, "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("sync: write mode refreshes the pin", result.returncode == 0 and "UPDATE" in output, output)
+    after = read_text(image_yaml)
+    check("sync: rewrite preserves surrounding YAML",
+          after == original.replace(f"dockerfileSha256: {wrong}", f"dockerfileSha256: {remote_sha()}", 1),
+          after)
+    # Machine-readable mode.
+    result = run([sys.executable, SYNC_PINS, "--root", repo, "--check", "--json", "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    try:
+        data = json.loads(result.stdout.decode())
+    except json.JSONDecodeError:
+        data = None
+    check("sync: --json emits machine output",
+          result.returncode == 0 and isinstance(data, dict) and data.get("drift") is False and len(data.get("images", [])) == 1,
+          result.stdout.decode())
+    check("sync: --json reports matching pins",
+          data is not None and data["images"][0]["pinned"] == data["images"][0]["actual"],
+          data)
+
+
+def test_validate_optional_dockerfile(root, tmp):
+    # upstream image without build.dockerfile and without a Dockerfile file: valid (zero local stages)
+    ok = os.path.join(tmp, "opt-dockerfile-ok")
+    shutil.copytree(root, ok)
+    alpha = os.path.join(ok, "kube/deploy/apps/alpha/image")
+    text = UPSTREAM_BASE.format(patch="patches/01_x.patch").replace("\n  dockerfile: Dockerfile\n", "\n", 1)
+    write(os.path.join(alpha, "image.yaml"), text)
+    write(os.path.join(alpha, "patches/01_x.patch"), "dummy patch\n")
+    os.remove(os.path.join(alpha, "Dockerfile"))
+    result = run([sys.executable, VALIDATE, ok])
+    check("validate: upstream image without build.dockerfile is valid", result.returncode == 0, result.stdout.decode() + result.stderr.decode())
+    # plain image without build.dockerfile but with a Dockerfile file: valid (defaults to Dockerfile)
+    defaulted = os.path.join(tmp, "opt-dockerfile-default")
+    shutil.copytree(root, defaulted)
+    gamma = os.path.join(defaulted, "kube/deploy/apps/gamma/image/gamma-tool")
+    write(os.path.join(gamma, "image.yaml"), GAMMA_YAML.replace("\n  dockerfile: Dockerfile\n", "\n", 1))
+    result = run([sys.executable, VALIDATE, defaulted])
+    check("validate: absent dockerfile defaults to existing Dockerfile", result.returncode == 0, result.stdout.decode() + result.stderr.decode())
+    # plain image without build.dockerfile and without a Dockerfile file: error
+    bad = os.path.join(tmp, "opt-dockerfile-bad")
+    shutil.copytree(root, bad)
+    gamma_bad = os.path.join(bad, "kube/deploy/apps/gamma/image/gamma-tool")
+    write(os.path.join(gamma_bad, "image.yaml"), GAMMA_YAML.replace("\n  dockerfile: Dockerfile\n", "\n", 1))
+    os.remove(os.path.join(gamma_bad, "Dockerfile"))
+    result = run([sys.executable, VALIDATE, bad])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("validate: plain image without dockerfile errors", result.returncode == 1 and "build.dockerfile is required" in output, output)
+
+
+def test_validate_duplicate_sha(root, tmp):
+    broken = os.path.join(tmp, "dup-sha")
+    shutil.copytree(root, broken)
+    alpha = os.path.join(broken, "kube/deploy/apps/alpha/image")
+    write(os.path.join(alpha, "image.yaml"), UPSTREAM_BASE.format(patch="patches/01_x.patch"))
+    write(os.path.join(alpha, "patches/01_x.patch"), "dummy patch\n")
+    path = os.path.join(alpha, "image.yaml")
+    sha_line = "    dockerfileSha256: " + "b" * 64 + " # 64-hex placeholder"
+    assert sha_line in read_text(path), "fixture drift: sha line not found"
+    # duplicate active key: PyYAML would resolve last-wins before any field check
+    text = read_text(path)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text.replace(sha_line, sha_line + "\n    dockerfileSha256: " + "c" * 64, 1))
+    result = run([sys.executable, VALIDATE, broken])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("validate: rejects duplicate dockerfileSha256 keys", result.returncode == 1 and "dockerfileSha256 appears 2 times" in output, output)
+    # a commented-out duplicate stays inert
+    text = read_text(path)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text.replace("\n    dockerfileSha256: " + "c" * 64, "\n    # dockerfileSha256: " + "c" * 64, 1))
+    result = run([sys.executable, VALIDATE, broken])
+    check("validate: commented duplicate dockerfileSha256 stays inert", result.returncode == 0, result.stdout.decode() + result.stderr.decode())
+
+
+def test_validate_unparseable(root, tmp):
+    # a malformed image.yaml must report cleanly, never crash the validator
+    broken = os.path.join(tmp, "unparseable")
+    shutil.copytree(root, broken)
+    with open(os.path.join(broken, "kube/deploy/apps/alpha/image/image.yaml"), "w", encoding="utf-8") as handle:
+        handle.write("app: [unclosed\n")
+    result = run([sys.executable, VALIDATE, broken])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("validate: unparseable image.yaml reports cleanly",
+          result.returncode == 1 and "cannot parse YAML" in output and "Traceback" not in output,
+          output)
+
+
+def test_assemble_append_guard(tmp):
+    anchor = "  dockerfile: Dockerfile # local append-stage file (ADR-0010 build.dockerfile)"
+    cases = {
+        "traversal": ("  dockerfile: ../escape #", "safe relative path"),
+        "hidden segment": ("  dockerfile: .hidden/Dockerfile #", "safe relative path"),
+        "absolute": ("  dockerfile: /etc/passwd #", "safe relative path"),
+        "missing file": ("  dockerfile: Missing #", "does not exist"),
+    }
+    for label, (new, expected) in cases.items():
+        image_dir = fixture_copy(tmp, "append-" + label.replace(" ", "-"))
+        edit_yaml(image_dir, anchor, new)
+        result = run([sys.executable, ASSEMBLE, "--image-dir", image_dir, "--fetch-override", UPSTREAM_DEMO_REMOTE])
+        output = result.stdout.decode() + result.stderr.decode()
+        check(f"assemble: rejects unsafe build.dockerfile ({label})", result.returncode != 0 and expected in output, output)
+    # absent build.dockerfile: zero local stages, assembly still succeeds
+    absent = fixture_copy(tmp, "append-absent")
+    edit_yaml(absent, anchor + "\n", "")
+    result = run([sys.executable, ASSEMBLE, "--image-dir", absent, "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("assemble: absent build.dockerfile means zero local stages",
+          result.returncode == 0 and "local append stage: no" in output and "local-append-marker" not in read_text(os.path.join(absent, ".build", "Dockerfile")),
+          output)
+
+
+def test_assemble_root_malformed(tmp):
+    repo = os.path.join(tmp, "root-malformed")
+    os.makedirs(os.path.join(repo, "images", "broken"))
+    write(os.path.join(repo, "images", "broken", "image.yaml"), "app: [unclosed\n")
+    result = run([sys.executable, ASSEMBLE, "--root", repo, "--app", "anything"])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("assemble: --root malformed YAML fails cleanly",
+          result.returncode == 1 and "cannot parse" in output and "Traceback" not in output,
+          output)
+
+
+def test_sync_missing_root(tmp):
+    result = run([sys.executable, SYNC_PINS, "--root", os.path.join(tmp, "does-not-exist"), "--check"])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("sync: missing root fails loudly", result.returncode != 0 and "does not exist" in output, output)
+
+
+def test_sync_atomic(tmp):
+    # A mid-set rewrite failure must leave zero files modified (atomic refresh).
+    repo = os.path.join(tmp, "sync-atomic")
+    os.makedirs(os.path.join(repo, "images"))
+    for name in ("img-a", "img-b"):
+        shutil.copytree(UPSTREAM_DEMO, os.path.join(repo, "images", name))
+    sha_line = f"dockerfileSha256: {remote_sha()}"
+    wrong = "d" * 64
+    for name in ("img-a", "img-b"):
+        path = os.path.join(repo, "images", name, "image.yaml")
+        text = read_text(path)
+        assert sha_line in text, f"fixture drift: {sha_line!r} not in {name}"
+        text = text.replace(sha_line, f"dockerfileSha256: {wrong}", 1)
+        if name == "img-b":
+            # a duplicate sha line makes this file's rewrite unvalidatable
+            text = text.replace(f"dockerfileSha256: {wrong}", f"dockerfileSha256: {wrong}\n    dockerfileSha256: {'e' * 64}", 1)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+    before = {name: read_text(os.path.join(repo, "images", name, "image.yaml")) for name in ("img-a", "img-b")}
+    result = run([sys.executable, SYNC_PINS, "--root", repo, "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("sync: ambiguous rewrite fails the whole set", result.returncode == 2, output)
+    check("sync: failed set prints no UPDATE lines", "UPDATE" not in output, output)
+    after = {name: read_text(os.path.join(repo, "images", name, "image.yaml")) for name in ("img-a", "img-b")}
+    check("sync: failure leaves zero files modified", after == before, after)
+    check("sync: no temp files left behind",
+          not any(f.endswith(".sync-tmp") for name in ("img-a", "img-b") for f in os.listdir(os.path.join(repo, "images", name))),
+          output)
+
+
+def test_taskfile_build(tmp, root):
+    taskfile = read_text(TASKFILE)
+    check("taskfile: images:build assembles upstream images",
+          "assemble_remote.py --image-dir" in taskfile and '"${APP}/.build/Dockerfile"' in taskfile, taskfile)
+    check("taskfile: images:build keeps the local Dockerfile default", 'FILE="${APP}/Dockerfile"' in taskfile, taskfile)
+    check("taskfile: detection one-liner matches the mirror", TASK_BUILD_DETECT in taskfile, taskfile)
+    image_dir = fixture_copy(tmp, "task-detect")
+    result = run([sys.executable, "-c", TASK_BUILD_DETECT, os.path.join(image_dir, "image.yaml")])
+    check("taskfile: upstream detection fires for upstream image", result.returncode == 0, result.stderr.decode())
+    result = run([sys.executable, "-c", TASK_BUILD_DETECT, os.path.join(root, "kube/deploy/apps/alpha/image/image.yaml")])
+    check("taskfile: upstream detection silent for plain image", result.returncode == 1, result.stderr.decode())
+
+
+def test_sync_rewritten(tmp):
+    # FIX A: --rewritten-out lists exactly the files sync_pins rewrote; the
+    # workflow stages them with a targeted add, so bytecode/temp debris never lands in a commit.
+    repo = os.path.join(tmp, "rewritten-repo")
+    os.makedirs(os.path.join(repo, "images"))
+    shutil.copytree(UPSTREAM_DEMO, os.path.join(repo, "images", "upstream-demo"))
+    image_yaml = os.path.join(repo, "images", "upstream-demo", "image.yaml")
+    text = read_text(image_yaml)
+    with open(image_yaml, "w", encoding="utf-8") as handle:
+        handle.write(text.replace(f"dockerfileSha256: {remote_sha()}", f"dockerfileSha256: {'f' * 64}", 1))
+    # debris that must never be staged by the targeted add
+    os.makedirs(os.path.join(repo, ".github", "scripts", "images", "__pycache__"))
+    write(os.path.join(repo, ".github", "scripts", "images", "__pycache__", "validate.pyc"), "debris\n")
+    write(os.path.join(repo, "images", "upstream-demo", "stale.yaml.sync-tmp"), "debris\n")  # not the rewritten file's temp path, which sync consumes
+    out = os.path.join(tmp, "rewritten.txt")
+    result = run([sys.executable, SYNC_PINS, "--root", repo, "--rewritten-out", out, "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    output = result.stdout.decode() + result.stderr.decode()
+    check("sync: --rewritten-out run exits 0", result.returncode == 0, output)
+    check("sync: --rewritten-out lists exactly the rewritten file", read_text(out) == "images/upstream-demo/image.yaml\n", read_text(out))
+    check("sync: UPDATE reported after the write succeeds", "UPDATE images/upstream-demo/image.yaml" in output, output)
+    # simulate the workflow push step: mapfile + targeted add, then inspect git status
+    subprocess.run(["git", "init", "-q", "-b", "main"], capture_output=True, cwd=repo)
+    # mirrors the workflow's mapfile+git add; while-read keeps this compatible with bash 3.2
+    add = subprocess.run(
+        ["bash", "-c", 'FILES=(); while IFS= read -r line; do FILES+=("$line"); done < "$1"; if (( ${#FILES[@]} > 0 )); then git add -- "${FILES[@]}"; fi', "bash", out],
+        capture_output=True, cwd=repo,
+    )
+    check("sync: targeted-add simulation exits 0", add.returncode == 0, add.stderr.decode())
+    status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], capture_output=True, cwd=repo).stdout.decode()
+    staged = [line for line in status.splitlines() if not line.startswith("??")]
+    check("sync: targeted add stages only the rewritten image.yaml", staged == ["A  images/upstream-demo/image.yaml"], status)
+    check("sync: bytecode/temp debris stays untracked",
+          any("__pycache__" in line for line in status.splitlines()) and any(".sync-tmp" in line for line in status.splitlines()),
+          status)
+    # no drift: the rewritten list is empty
+    out2 = os.path.join(tmp, "rewritten2.txt")
+    result = run([sys.executable, SYNC_PINS, "--root", repo, "--rewritten-out", out2, "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    check("sync: --rewritten-out empty when no drift",
+          result.returncode == 0 and os.path.isfile(out2) and read_text(out2) == "",
+          result.stdout.decode() + result.stderr.decode())
+    # usage guard: the flag is write-mode only
+    result = run([sys.executable, SYNC_PINS, "--root", repo, "--check", "--rewritten-out", out2, "--fetch-override", UPSTREAM_DEMO_REMOTE])
+    check("sync: --rewritten-out requires write mode", result.returncode == 2, result.stdout.decode() + result.stderr.decode())
+
+
+def test_live_upstream():
+    # Env-gated live test against a real pinned upstream (network permitting).
+    if os.environ.get("IMAGE_LIVE_TEST") != "1":
+        print("SKIP: live upstream test (set IMAGE_LIVE_TEST=1 to run)")
+        return
+    sys.path.insert(0, SCRIPTS_DIR)
+    import upstream_fetch as upstream
+    owner, repo = upstream.parse_repository(f"https://github.com/{LIVE_REPO}")
+    try:
+        data = upstream.fetch_raw(owner, repo, LIVE_COMMIT, LIVE_DOCKERFILE)
+    except upstream.UpstreamError as exc:
+        print(f"SKIP: live upstream fetch failed: {exc}")
+        return
+    actual = upstream.sha256_hex(data)
+    check("live: real content hashes to 64-hex", len(actual) == 64 and all(c in "0123456789abcdef" for c in actual), actual)
+    tmp = tempfile.mkdtemp(prefix="images-live-")
+    try:
+        image_dir = os.path.join(tmp, "images", "live-demo")
+        os.makedirs(image_dir)
+        write(os.path.join(image_dir, "image.yaml"), LIVE_IMAGE_YAML.format(sha=actual))
+        result = run([sys.executable, ASSEMBLE, "--image-dir", image_dir])
+        output = result.stdout.decode() + result.stderr.decode()
+        check("live: assemble succeeds with the correct pin", result.returncode == 0, output)
+        assembled_path = os.path.join(image_dir, ".build", "Dockerfile")
+        check("live: assembled file equals upstream bytes",
+              os.path.isfile(assembled_path) and read_bytes(assembled_path) == data,
+              output)
+        result = run([sys.executable, SYNC_PINS, "--root", tmp, "--check"])
+        check("live: sync_pins --check reports no drift", result.returncode == 0, result.stdout.decode() + result.stderr.decode())
+        # A wrong pin must fail closed.
+        wrong = "e" * 64
+        assert wrong != actual
+        with open(os.path.join(image_dir, "image.yaml"), "w", encoding="utf-8") as handle:
+            handle.write(read_text(os.path.join(image_dir, "image.yaml")).replace(actual, wrong, 1))
+        result = run([sys.executable, ASSEMBLE, "--image-dir", image_dir])
+        check("live: wrong sha256 fails closed", result.returncode != 0, result.stdout.decode() + result.stderr.decode())
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_renovate_git_refs_manager():
     """Offline checks for the git-refs customManager regexes mirrored above (HLT-2, ADR-0011)."""
     # Drift guard: .renovate/customManagers.json5 must contain the mirrored regexes verbatim (JSON5-escaped).
@@ -463,6 +905,7 @@ def test_renovate_git_refs_manager():
         "images/caddy-distroless-base/Dockerfile",
         "images/README.md",
         "docs/images.md",
+        ".github/scripts/images/tests/fixtures/upstream-demo/image.yaml", # fixture, never Renovate-managed
     ):
         check(f"renovate: file pattern skips {rel}", file_pattern.search(rel) is None)
     # Every real image definition must be covered by the manager file pattern.
@@ -472,6 +915,8 @@ def test_renovate_git_refs_manager():
     check("renovate: real image.yaml files discovered", len(discovered) >= 3, discovered)
     uncovered = [rel for rel in discovered if file_pattern.search(rel) is None]
     check("renovate: all real image.yaml covered", not uncovered, uncovered)
+    # Test fixtures live outside discovery paths: they are never scanned or built.
+    check("fixture: tests/fixtures excluded from discovery", not any("tests/fixtures" in rel for rel in discovered), discovered)
 
 
 def main():
@@ -488,6 +933,25 @@ def main():
         test_prepare_matrix(root)
         test_prepare_filters(root)
         test_changed_images(root, tmp)
+        test_fixture_self_consistency()
+        test_validate_optional_dockerfile(root, tmp)
+        test_validate_duplicate_sha(root, tmp)
+        test_validate_unparseable(root, tmp)
+        test_assemble_ok(tmp)
+        test_assemble_hash_mismatch(tmp)
+        test_assemble_patch_failure(tmp)
+        test_assemble_guards(tmp)
+        test_assemble_append_guard(tmp)
+        test_assemble_check_mode(tmp)
+        test_assemble_out(tmp)
+        test_assemble_root_malformed(tmp)
+        test_sync_zero_upstream(root)
+        test_sync_pins(tmp)
+        test_sync_missing_root(tmp)
+        test_sync_atomic(tmp)
+        test_sync_rewritten(tmp)
+        test_taskfile_build(tmp, root)
+        test_live_upstream()
         test_renovate_git_refs_manager()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

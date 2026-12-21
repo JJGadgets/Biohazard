@@ -10,9 +10,12 @@ Checks every image.yaml under kube/**/image*/ and images/*/:
   - app: image name, must match ^[a-z0-9_-]+$
   - base: bool flag (true for shared base images)
   - build.type: dockerfile | bazel
-  - build.dockerfile/context/platforms: sane, dockerfile and script paths exist
+  - build.dockerfile optional (ADR-0010): absent defaults to Dockerfile when
+    that file exists; required only without build.upstream; context/platforms
+    sane; script paths exist
   - build.upstream (when present): repository URL form, ref non-empty, commit
-    40-hex, dockerfile path, dockerfileSha256 64-hex, patches exist as files
+    40-hex, dockerfile path, dockerfileSha256 64-hex with no duplicate keys,
+    patches exist as files
   - version: pinned XOR script, optional pkgver, paths exist
   - channels: non-empty, name ^[a-zA-Z0-9._-]+$, stable bool flag semantics
     (a channel named "stable" must be stable: true; non-stable channels build
@@ -87,8 +90,13 @@ def validate_build(build, image_dir, rel, errors):
         err(errors, rel, f"build.type must be one of {sorted(BUILD_TYPES)}, got {build_type!r}")
     dockerfile = build.get("dockerfile")
     if build_type == "dockerfile":
-        if not isinstance(dockerfile, str) or not dockerfile:
-            err(errors, rel, "build.dockerfile is required for build.type dockerfile")
+        # build.dockerfile is optional (ADR-0010): absent defaults to Dockerfile;
+        # required only when there is no remote upstream base (zero local stages).
+        if dockerfile is None:
+            if build.get("upstream") is None and not os.path.isfile(os.path.join(image_dir, "Dockerfile")):
+                err(errors, rel, "build.dockerfile is required for build.type dockerfile (no Dockerfile file and no build.upstream)")
+        elif not isinstance(dockerfile, str) or not dockerfile:
+            err(errors, rel, "build.dockerfile must be a non-empty string when set")
         elif not is_rel_path(dockerfile):
             err(errors, rel, f"build.dockerfile must be a relative path, got {dockerfile!r}")
         elif not os.path.isfile(os.path.join(image_dir, dockerfile)):
@@ -109,6 +117,12 @@ def validate_build(build, image_dir, rel, errors):
     if not isinstance(upstream, dict):
         err(errors, rel, "build.upstream must be a mapping")
         return
+    # Raw-text duplicate guard: PyYAML resolves duplicate mapping keys last-wins before any check.
+    with open(os.path.join(image_dir, "image.yaml"), "r", encoding="utf-8") as handle:
+        raw_text = handle.read()
+    sha_count = len(re.findall(r"(?m)^[ \t]*dockerfileSha256:", raw_text))
+    if sha_count > 1:
+        err(errors, rel, f"dockerfileSha256 appears {sha_count} times; duplicate keys resolve last-wins in PyYAML")
     repository = upstream.get("repository")
     if not isinstance(repository, str) or not repository.startswith("https://"):
         err(errors, rel, "build.upstream.repository must be an https:// URL")
@@ -244,7 +258,7 @@ def main():
     errors = []
     names = {}
     for rel in rels:
-        for image_name in validate_file(root, rel, errors):
+        for image_name in validate_file(root, rel, errors) or []:  # None means a parse/schema error already reported
             if image_name in names:
                 err(errors, rel, f"image name {image_name!r} collides with {names[image_name]}")
             else:

@@ -1,0 +1,26 @@
+---
+# Synthetic remote-Dockerfile pilot (ADR-0010 fallback): proves the mechanism offline.
+# Fixture only: never discovered by validate.py/prepare.py and never built by CI.
+app: upstream-demo
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile # local append-stage file (ADR-0010 build.dockerfile)
+  context: .
+  platforms:
+    - linux/amd64
+  upstream:
+    repository: https://github.com/fixture-owner/fixture-repo
+    ref: main
+    commit: 0123456789abcdef0123456789abcdef01234567 # 40-hex placeholder; the fixture repo does not exist
+    dockerfile: Dockerfile
+    dockerfileSha256: d201a677cefa0a6bd0e70095549679b61cc60fdbb9ef2dc31592fba5aa977e4d # matches remote/upstream-Dockerfile
+    patches:
+      - patches/01_demo.patch
+version:
+  pinned: "1.0.0"
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

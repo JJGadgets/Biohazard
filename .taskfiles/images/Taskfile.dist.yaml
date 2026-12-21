@@ -35,6 +35,52 @@ tasks:
     cmds:
       - "{{.PY}} .github/scripts/images/changed_images.py {{.BASE}} {{.HEAD}}"
 
+  sync-pins:
+    desc: Recompute dockerfileSha256 pins for all upstream images (CHECK=true reports drift only)
+    vars:
+      CHECK: '{{.CHECK | default "false"}}'
+    cmds:
+      - |
+        set -euo pipefail
+        ARGS=()
+        if [[ "{{.CHECK}}" == "true" ]]; then ARGS+=(--check); fi
+        "{{.PY}}" .github/scripts/images/sync_pins.py "${ARGS[@]}"
+
+  assemble:
+    desc: Verify remote Dockerfile assembly for every upstream image (ADR-0010)
+    cmds:
+      - "{{.PY}} .github/scripts/images/validate.py"
+      - |
+        set -uo pipefail
+        DIRS=$({{.PY}} - <<'PYEOF'
+        import os
+        import sys
+
+        import yaml
+
+        sys.path.insert(0, os.path.join(".github", "scripts", "images"))
+        import validate
+
+        for rel in validate.discover_images("."):
+            with open(rel, "r", encoding="utf-8") as handle:
+                meta = yaml.safe_load(handle) or {}
+            if isinstance(meta, dict) and isinstance(meta.get("build"), dict) and meta["build"].get("upstream"):
+                print(os.path.dirname(rel))
+        PYEOF
+        )
+        status=0
+        if [[ -n "$DIRS" ]]; then
+          while IFS= read -r dir; do
+            if ! "{{.PY}}" .github/scripts/images/assemble_remote.py --image-dir "$dir" --check; then
+              echo "assemble check failed: $dir" >&2
+              status=1
+            fi
+          done <<< "$DIRS"
+        else
+          echo "no upstream images found; nothing to assemble"
+        fi
+        exit "$status"
+
   test:
     desc: Run fixture-based self-checks for the image scripts
     cmds:
@@ -60,5 +106,11 @@ tasks:
         NAME=$({{.PY}} -c 'import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))["app"])' "${APP}/image.yaml")
         VERSION=$({{.PY}} .github/scripts/images/prepare.py --apps "${NAME}" --force | {{.PY}} -c 'import json,sys; m=json.load(sys.stdin); print(m["images"][0]["version"])')
         if [[ -z "${VERSION}" ]]; then echo "no version resolved for ${NAME}" >&2; exit 1; fi
-        docker buildx build --load --platform "linux/{{.ARCH}}" --build-arg "VERSION=${VERSION}" -t "${NAME}:local" -f "${APP}/Dockerfile" "${APP}"
+        FILE="${APP}/Dockerfile"
+        if {{.PY}} -c 'import sys,yaml; meta=yaml.safe_load(open(sys.argv[1])) or {}; build=meta.get("build") or {}; sys.exit(0 if build.get("upstream") else 1)' "${APP}/image.yaml"; then
+          echo "assembling remote Dockerfile base for ${APP} (ADR-0010)"
+          "{{.PY}}" .github/scripts/images/assemble_remote.py --image-dir "${APP}"
+          FILE="${APP}/.build/Dockerfile"
+        fi
+        docker buildx build --load --platform "linux/{{.ARCH}}" --build-arg "VERSION=${VERSION}" -t "${NAME}:local" -f "${FILE}" "${APP}"
         echo "smoke build OK: ${NAME}:local (linux/{{.ARCH}})"

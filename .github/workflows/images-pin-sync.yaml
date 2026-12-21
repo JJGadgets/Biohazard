@@ -1,0 +1,171 @@
+---
+name: "Images Pin Sync"
+
+# Refresh build.upstream.dockerfileSha256 pins at the pinned commits (ADR-0010); zero upstream images = no-op.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "kube/**/image*/**/image.yaml"
+      - "images/**/image.yaml"
+  schedule:
+    - cron: "45 4 * * *" # daily 04:45 UTC, offset from the 04:30 images-scheduled rebuild
+  workflow_dispatch:
+
+permissions:
+  contents: read # default deny; pushes and PRs use short-lived bot-app tokens, not GITHUB_TOKEN
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pr:
+    name: Sync pins on pull request
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # checkout only; the push below uses a short-lived bot-app token that re-triggers the PR checks; fork PRs stay gated by head.repo
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+          cache: pip
+
+      - name: Install Python requirements
+        shell: bash
+        run: pip install -r .github/scripts/images/requirements.txt
+
+      - name: Check pin drift # exit codes: 0 in sync, 1 drift, 2 fetch or parse error
+        id: drift
+        env:
+          PYTHONDONTWRITEBYTECODE: "1" # no bytecode in the checkout: commits stay clean
+        shell: bash
+        run: |
+          set -uo pipefail
+          status=0
+          python3 .github/scripts/images/sync_pins.py --check || status=$?
+          case "$status" in
+            0) echo "drift=false" >> "$GITHUB_OUTPUT" ;;
+            1) echo "drift=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::sync_pins.py --check failed (fetch or parse error, status ${status})" >&2; exit "$status" ;;
+          esac
+
+      - name: Warn on fork PR # read-only token cannot push to a fork; the maintainer syncs locally
+        if: ${{ steps.drift.outputs.drift == 'true' && github.event.pull_request.head.repo.full_name != github.repository }}
+        shell: bash
+        run: |
+          echo "::warning::Pin drift detected on a fork PR. The push was skipped (read-only token). Run 'task images:sync-pins' locally, then commit and push the updated image.yaml files."
+
+      - name: Generate Short Lived OAuth App Token (ghs_*) # bot-app pattern per flux-localhost-build; gated with the push so fork PRs (no secrets) skip it
+        if: ${{ steps.drift.outputs.drift == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: oauth-token
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_JWT_PRIVATE_KEY }}
+
+      - name: Push updated pins # same-repo PRs only; bot-app token push re-triggers the PR checks; github-actions bot author
+        if: ${{ steps.drift.outputs.drift == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          TOKEN: ${{ steps.oauth-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PYTHONDONTWRITEBYTECODE: "1" # no bytecode in the checkout: commits stay clean
+        shell: bash
+        run: |
+          set -euo pipefail
+          REWRITTEN=$(mktemp)
+          python3 .github/scripts/images/sync_pins.py --rewritten-out "$REWRITTEN"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mapfile -t FILES < "$REWRITTEN" # targeted add: only image.yaml files sync_pins rewrote
+          rm -f "$REWRITTEN"
+          if (( ${#FILES[@]} > 0 )); then
+            git add -- "${FILES[@]}"
+          fi
+          if git diff --cached --quiet; then
+            echo "No pin changes to push."
+            exit 0
+          fi
+          git commit -m "chore(images): sync remote dockerfile sha256 pins"
+          CRED_FILE=$(mktemp) # token flows via the credential helper, never in argv
+          printf 'protocol=https\nhost=github.com\nusername=x-access-token\npassword=%s\n' "$TOKEN" | git -c "credential.helper=" -c "credential.helper=store --file=${CRED_FILE}" credential approve
+          git -c "credential.helper=" -c "credential.helper=store --file=${CRED_FILE}" push "https://x-access-token@github.com/${REPO}.git" "HEAD:refs/heads/${HEAD_REF}"
+          rm -f "$CRED_FILE"
+
+  scheduled:
+    name: Sync pins on schedule
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read # checkout only; the push and gh PR below use the bot-app token
+    steps:
+      - name: Checkout main # schedule runs on main; dispatch is pinned to main too
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+          fetch-depth: 1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+          cache: pip
+
+      - name: Install Python requirements
+        shell: bash
+        run: pip install -r .github/scripts/images/requirements.txt
+
+      - name: Generate Short Lived OAuth App Token (ghs_*) # bot-app pattern per flux-localhost-build (ADR-0010 decision 3)
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: oauth-token
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_JWT_PRIVATE_KEY }}
+
+      - name: Sync pins and open PR # bot-app token: the sync PR triggers workflows like any human PR
+        env:
+          TOKEN: ${{ steps.oauth-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          PYTHONDONTWRITEBYTECODE: "1" # no bytecode in the checkout: commits stay clean
+        shell: bash
+        run: |
+          set -euo pipefail
+          BRANCH="chore/images-sync-pins-$(date -u +%Y%m%d)"
+          REWRITTEN=$(mktemp)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          python3 .github/scripts/images/sync_pins.py --rewritten-out "$REWRITTEN"
+          mapfile -t FILES < "$REWRITTEN" # targeted add: only image.yaml files sync_pins rewrote
+          rm -f "$REWRITTEN"
+          if (( ${#FILES[@]} > 0 )); then
+            git add -- "${FILES[@]}"
+          fi
+          if git diff --cached --quiet; then
+            echo "No pin drift on main; nothing to do."
+            exit 0
+          fi
+          git commit -m "chore(images): sync remote dockerfile sha256 pins"
+          CRED_FILE=$(mktemp) # token flows via the credential helper, never in argv
+          printf 'protocol=https\nhost=github.com\nusername=x-access-token\npassword=%s\n' "$TOKEN" | git -c "credential.helper=" -c "credential.helper=store --file=${CRED_FILE}" credential approve
+          git -c "credential.helper=" -c "credential.helper=store --file=${CRED_FILE}" push --force "https://x-access-token@github.com/${REPO}.git" "$BRANCH" # force: same-day reruns update the bot branch
+          rm -f "$CRED_FILE"
+          EXISTING_PR=$(GH_TOKEN="$TOKEN" gh pr list --repo "$REPO" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [[ -n "$EXISTING_PR" ]]; then
+            echo "PR #${EXISTING_PR} is already open for ${BRANCH}; the branch was updated."
+            exit 0
+          fi
+          GH_TOKEN="$TOKEN" gh pr create --repo "$REPO" --base main --head "$BRANCH" \
+            --title "chore(images): sync remote dockerfile sha256 pins" \
+            --body "Recomputed build.upstream.dockerfileSha256 pins with .github/scripts/images/sync_pins.py (ADR-0010)."

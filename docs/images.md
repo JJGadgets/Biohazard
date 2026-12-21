@@ -30,19 +30,22 @@ base: false                   # required: true for shared base images
 semantic_versioning: false    # optional: add truncated major.minor tags (default false)
 build:
   type: dockerfile            # required: dockerfile | bazel (bazel lane is a later phase)
-  dockerfile: Dockerfile      # required for dockerfile: path relative to the image dir
+  dockerfile: Dockerfile      # optional (ADR-0010): defaults to Dockerfile when absent;
+                              # required only when build.upstream is absent (zero local stages)
   context: .                  # optional: build context relative to the image dir (default .)
   platforms:                  # required: non-empty; linux/amd64 and/or linux/arm64
     - linux/amd64
     - linux/arm64
-  # upstream:                 # optional (ADR-0010): remote Dockerfile base, not yet built
-  #   repository: https://github.com/owner/repo
+  # upstream:                 # optional (ADR-0010): remote Dockerfile base, assembled fail-closed
+  #   repository: https://github.com/owner/repo   # public GitHub repos only
   #   ref: main               # human-meaningful anchor Renovate tracks (git-refs)
-  #   commit: 0000000000000000000000000000000000000000   # 40-hex SHA, Renovate-managed
+  #   commit: <40-hex SHA>    # pinned commit, Renovate-managed (ADR-0011)
   #   dockerfile: Dockerfile  # path within the upstream repo at that commit
   #   dockerfileSha256: <64-hex>  # raw file content hash, sync-pins managed
   #   patches:                # ordered local git-apply format patches
   #     - 01_example.patch
+  # context must stay "." for upstream images: the assembled Dockerfile lives in
+  # the image dir and buildx requires the file inside the build context.
 version:                      # required: exactly one of pinned or script
   pinned: "1.2.3"             # literal version (Renovate annotation goes on the line above)
   # script: ci/latest.sh      # version detector, called with the channel name as $1
@@ -106,14 +109,82 @@ version build arg for images that track an upstream package separately.
 
 Remote-Dockerfile bases (`build.upstream`) use dual hash pins: a 40-hex
 `commit` (Renovate git-refs manager) plus a 64-hex `dockerfileSha256`
-refreshed by the sync-pins tooling (ADR-0010). Build-time assembly for
-upstream bases is not implemented yet; the build workflow fails loudly if a
-selected image declares `build.upstream`.
+refreshed by the sync-pins tooling (ADR-0010). See "Remote Dockerfile
+Bases" below for the assembly, verification, and pin-sync flow.
+
+## Remote Dockerfile Bases (build.upstream)
+
+An image with `build.upstream` uses an upstream project's Dockerfile as its
+base instead of maintaining a forked copy (ADR-0010). Assembly happens in the
+build runner before docker login/build:
+
+1. **Fetch at the pinned commit.** `assemble_remote.py` fetches the raw file
+   from `https://raw.githubusercontent.com/<owner>/<repo>/<commit>/<path>`.
+   Commit-pinned raw content is immutable. Only `https://github.com/` URLs
+   are accepted (matching the Renovate git-refs manager scope); private repos
+   are out of scope. One retry on transient failures, loud failure otherwise.
+2. **Dual-hash verification, fail-closed.** The fetched bytes are hashed and
+   compared to `dockerfileSha256`. A mismatch aborts the build and names both
+   hashes — this is the security invariant covering drift, force-pushes, and
+   tampering. Fetched bytes are data: they are written to disk only, never
+   executed or interpolated into a shell.
+3. **Patches in order.** Each `build.upstream.patches` entry (git-apply
+   format, numbered `01_`, `02_`, ... per ADR-0010 patch conventions) is
+   applied with `git apply` strict context checking inside a throwaway git
+   repo under `<image-dir>/.build/`. Any failure aborts the build.
+4. **Local append stage.** `build.dockerfile` is optional (ADR-0010): when
+   absent, the image has zero local stages. When it exists and differs from
+   the fetched upstream Dockerfile, its content is appended AFTER patches for
+   local-only stages.
+5. **Materialize.** The assembled Dockerfile is written to
+   `<image-dir>/.build/Dockerfile` (gitignored scratch dir) and passed to
+   buildx with the image dir as context — the assembled file must stay inside
+   the build context, so upstream images keep `build.context: "."`.
+
+Renovate bumps `commit` when the tracked ref moves (ADR-0011 git-refs
+manager); no Renovate datasource can hash remote file content, so the
+`dockerfileSha256` side is refreshed by repo tooling:
+
+- `task images:sync-pins` recomputes every pin; `CHECK=true` (or
+  `sync_pins.py --check`) reports drift and exits non-zero. The rewrite is
+  line-based: only the `dockerfileSha256` value token changes, the rest of
+  the YAML file stays byte-identical.
+- `images-pin-sync.yaml` runs `sync_pins.py` on pull requests touching
+  `image.yaml` files and daily at 04:45 UTC. On same-repo PRs it pushes the
+  recomputed pin to the PR head branch with a short-lived bot-app token
+  (flux-localhost-build pattern) as a `github-actions[bot]` commit, so the
+  push re-triggers the PR's checks; on a schedule it opens
+  `chore/images-sync-pins-<date>` PRs against main with the same token
+  (those PRs trigger workflows like any human PR). Pushes stage only the
+  image.yaml files sync_pins rewrote, never `git add -A`.
+- **Fork PR caveat:** fork PRs get a read-only token, so the push is skipped
+  and a warning annotation tells the maintainer to run
+  `task images:sync-pins` locally.
+- A transient commit bump without a hash refresh fails builds fail-closed
+  until sync-pins runs (the PR-time job and the daily schedule close the
+  window; build-time verification is the backstop).
+- `task images:assemble` verifies assembly for every upstream image locally
+  (validate + `assemble_remote.py --check` per image).
+
+**Non-self-contained upstream Dockerfiles (known limitation).** An upstream
+Dockerfile that COPYs files from its own repo cannot build from the remote
+file alone: the raw fetch delivers only the Dockerfile bytes, and the build
+context is the image dir. Such images keep a local Dockerfile that fetches
+pinned release artifacts by SHA-256 (the musepack/goatcounter pattern).
+Assessment of the lean-lsp-mcp pilot: its upstream Dockerfile at the pinned
+commit COPYs `docker/refresh_ensurepip.py`, `pyproject.toml`/`README.md`/
+`uv.lock`, `src/`, and `docker/entrypoint.sh` from the upstream repo, so the
+restructure-with-patches option was assessed and the fallback chosen — the
+mechanism is proven by the synthetic fixture at
+`.github/scripts/images/tests/fixtures/upstream-demo/` (never discovered by
+`validate.py`/`prepare.py`, never built by CI; see `tests/fixtures/README.md`).
 
 ## Build Flow
 
 Workflows: `images-build.yaml` (reusable pipeline), `images-pr.yaml`,
-`images-release.yaml`, `images-scheduled.yaml`.
+`images-release.yaml`, `images-scheduled.yaml`, `images-pin-sync.yaml`
+(daily dockerfileSha256 refresh; scheduled PRs use the bot-app token
+pattern, so they trigger workflows like any human PR).
 
 - **Pull request**: validate all definitions, lint the image workflows, then
   build the images changed by the PR without pushing (local `zztesting`
@@ -136,6 +207,10 @@ Workflows: `images-build.yaml` (reusable pipeline), `images-pr.yaml`,
   scan flags. The old `CONTEXT` build arg is no longer passed; Dockerfiles
   must use paths relative to the image dir. The `ARG CONTEXT=.` default
   remains for source compatibility (example: the musepack patches COPY).
+- **Remote Dockerfile bases**: when a matrix image declares `build.upstream`,
+  the build job assembles it first (see "Remote Dockerfile Bases") and
+  builds the assembled `.build/Dockerfile`. `build.type: bazel` with
+  `build.upstream` is still rejected (bazel assembly lands in HLT-5).
 
 ## Runner Policy
 
@@ -154,20 +229,28 @@ work or risk, and every action is SHA-pinned (Renovate
 
 - Kept: actions/checkout, actions/setup-python,
   actions/upload-artifact, actions/download-artifact,
-  docker/setup-buildx-action, docker/login-action, docker/build-push-action.
+  docker/setup-buildx-action, docker/login-action, docker/build-push-action,
+  actions/create-github-app-token (images-pin-sync PR-branch pushes and
+  scheduled PRs, matching flux-localhost-build; the image build lanes stay
+  on GITHUB_TOKEN `packages: write` like ostree-build.yaml).
 - Self-implemented: changed-image detection (git diff, no
   dorny/paths-filter), Discord notifications (one curl, no sarisia action),
   goss (pinned binary from GitHub releases with checksum verify, no
   e1himself action), actionlint (pinned CLI download with checksum verify),
   metadata validation (Python `validate.py`, no CUE toolchain),
   ghcr login (GITHUB_TOKEN with `packages: write`, matching
-  `ostree-build.yaml`; no create-github-app-token).
+  `ostree-build.yaml`).
 
 ## Security Requirements
 
 - Base images in Dockerfiles are digest-pinned; Renovate keeps them current.
-- Remote Dockerfile bases (when enabled) are dual-pinned: commit SHA plus
-  raw-file sha256, verified fail-closed at build time (ADR-0010).
+- Remote Dockerfile bases are dual-pinned: commit SHA plus raw-file sha256,
+  verified fail-closed at build time; fetched content is never executed
+  (ADR-0010).
+- `images-pin-sync.yaml` least privilege: every job runs on `contents: read`
+  (checkout only); pushes and the sync PR use short-lived bot-app tokens
+  whose permissions come from the app installation, not the workflow block;
+  event-derived values reach run blocks via `env:` only.
 - Builds emit SBOM (`BUILDKIT_SBOM_SCAN_CONTEXT/STAGE` + `sbom: true`) and
   provenance (`mode=max`).
 - Least-privilege permissions per job: `contents: read` default;
@@ -190,9 +273,18 @@ work or risk, and every action is SHA-pinned (Renovate
 task images:validate                  # validate all image.yaml definitions
 task images:prepare APPS=cinny        # print the build matrices JSON
 task images:changed BASE=HEAD^        # map a git diff to changed images
+task images:sync-pins CHECK=true      # report dockerfileSha256 drift (no writes)
+task images:assemble                  # verify assembly for every upstream image
 task images:test                      # fixture-based self-checks for the scripts
 task images:build APP=images/caddy-distroless-base   # local smoke build (needs docker)
 ```
+
+`task images:build` assembles remote Dockerfile bases first for images with
+`build.upstream` (ADR-0010) and smoke-builds the assembled `.build/Dockerfile`.
+
+The offline test suite covers the remote-Dockerfile mechanism through the
+`--fetch-override` test seam. The live-network test is env-gated:
+`IMAGE_LIVE_TEST=1 task images:test` runs it against a real pinned upstream.
 
 Scripts need Python 3 with PyYAML (`.github/scripts/images/requirements.txt`);
 the repo venv (`.venv`) provides it via mise.
