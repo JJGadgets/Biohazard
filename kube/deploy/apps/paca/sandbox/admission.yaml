@@ -1,0 +1,72 @@
+---
+# Sandbox pods get the gvisor runtime class by admission policy; no agent-runner knob exists (ADR-0008 decision 8).
+apiVersion: admissionregistration.k8s.io/v1beta1 # MAP is v1beta1 on k8s 1.35; the cluster enables the MutatingAdmissionPolicy gate and the v1beta1 runtime-config in talconfig.yaml
+kind: MutatingAdmissionPolicy
+metadata:
+  name: paca-sandbox-gvisor-mutate # mutates every sandbox pod onto the gvisor runtime class
+spec:
+  failurePolicy: Fail # a policy error must not let a sandbox pod through
+  reinvocationPolicy: IfNeeded # re-run when a later mutation changes the pod
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"] # only sandbox pod creation is mutated; updates and subresources are untouched
+        resources: ["pods"]
+        scope: Namespaced
+  matchConditions:
+    - name: paca-sandbox-namespace-only
+      expression: 'request.namespace == "paca-sandbox"' # first scoping layer; the binding namespaceSelector is the second
+    - name: gvisor-not-already-set
+      expression: '!has(object.spec.runtimeClassName) || object.spec.runtimeClassName != "gvisor"' # idempotent: never clobber a pod already on gvisor
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: 'Object{ spec: Object.spec{ runtimeClassName: "gvisor" } }' # the CEL apply-configuration form from the k8s MAP docs sets exactly one field
+---
+# Binds the mutation policy to the paca-sandbox namespace only.
+apiVersion: admissionregistration.k8s.io/v1beta1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: paca-sandbox-gvisor-mutate
+spec:
+  policyName: paca-sandbox-gvisor-mutate # the field is policyName on this API; there is no policyRef
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: paca-sandbox
+---
+# Sandbox pods without the gvisor class are denied; the VAP runs after the mutating phase (ADR-0008 decision 8).
+apiVersion: admissionregistration.k8s.io/v1 # VAP is GA v1 since k8s 1.30
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: paca-sandbox-gvisor-validate # denies every sandbox pod that reaches admission without gvisor
+spec:
+  failurePolicy: Fail # a policy error must not let a sandbox pod through
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+        scope: Namespaced
+  matchConditions:
+    - name: paca-sandbox-namespace-only
+      expression: 'request.namespace == "paca-sandbox"'
+  validations:
+    - expression: 'has(object.spec.runtimeClassName) && object.spec.runtimeClassName == "gvisor"'
+      message: sandbox pods must run with the gvisor runtime class; the paca-sandbox-gvisor-mutate MutatingAdmissionPolicy should have set it
+---
+# Binds the validation policy to the paca-sandbox namespace only; Deny is the enforcement action.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: paca-sandbox-gvisor-validate
+spec:
+  policyName: paca-sandbox-gvisor-validate
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: paca-sandbox
+  validationActions:
+    - Deny

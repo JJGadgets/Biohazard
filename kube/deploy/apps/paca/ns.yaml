@@ -1,0 +1,20 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: paca
+  labels:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    pod-security.kubernetes.io/enforce: &ps baseline # upstream images run as root, so baseline is the strictest level that fits
+    pod-security.kubernetes.io/audit: *ps
+    pod-security.kubernetes.io/warn: *ps
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: paca-sandbox
+  labels:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    pod-security.kubernetes.io/enforce: &ps baseline # repo-owned so PSA applies from creation; goose sandboxes run as root, so baseline is the strictest level that fits
+    pod-security.kubernetes.io/audit: *ps
+    pod-security.kubernetes.io/warn: *ps

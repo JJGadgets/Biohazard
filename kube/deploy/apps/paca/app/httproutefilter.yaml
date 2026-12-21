@@ -1,0 +1,19 @@
+---
+# yaml-language-server: $schema=https://kube-schemas.pages.dev/gateway.envoyproxy.io/httproutefilter_v1alpha1.json
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata:
+  name: paca-storage
+  namespace: paca
+spec:
+  urlRewrite:
+    hostname:
+      type: PathRegex
+      pathRegex:
+        pattern: "^/storage.*"
+        substitution: rook-ceph-rgw-${CLUSTER_NAME}.rook-ceph.svc.cluster.local:6953 # keep in sync with STORAGE_ENDPOINT in hr.yaml; SigV4 signs the ported host
+    path:
+      type: ReplaceRegexMatch # the v1.9.3 extension only supports ReplaceRegexMatch for path; ReplacePrefixMatch lives in the core URLRewrite filter
+      replaceRegexMatch:
+        pattern: '^/storage\/*'
+        substitution: "/" # strips /storage and the slashes after it; the pattern must consume them or RGW gets //paca and SigV4 fails

@@ -1,0 +1,17 @@
+---
+# Authorizes the paca HTTPRoute in ns paca to reference the RGW Service cross-namespace (ADR-0008 decision 3).
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: paca-storage
+  namespace: rook-ceph
+spec:
+  from:
+    - group: ""
+      kind: HTTPRoute
+      namespace: paca
+      name: paca # pin the source: only HTTPRoute paca may use this grant
+  to:
+    - group: ""
+      kind: Service
+      name: rook-ceph-rgw-${CLUSTER_NAME} # pin the target: the RGW Service; ingress.yaml here uses the same name
