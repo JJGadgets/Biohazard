@@ -110,14 +110,14 @@ spec:
                   secretKeyRef:
                     name: *secrets
                     key: STORAGE_SECRET_ACCESS_KEY
-            securityContext:
+            securityContext: &sc
               readOnlyRootFilesystem: true
               allowPrivilegeEscalation: false
               capabilities:
                 drop: ["ALL"] # su-exec is gone; the container runs as uid 100 and needs no capabilities
             resources:
               requests:
-                cpu: 100m
+                cpu: 10m
                 memory: 128Mi
               limits:
                 memory: 512Mi # upstream chart default (docker-compose parity)
@@ -155,14 +155,10 @@ spec:
               tag: "0.23.0@sha256:3b5e9c79db0b367d6ea6349eb535f895f5cc0704665cf2a6f21de8c920b5f82f"
             env:
               TZ: "${CONFIG_TZ}"
-            securityContext: &sc
-              readOnlyRootFilesystem: true
-              allowPrivilegeEscalation: false
-              capabilities:
-                drop: ["ALL"]
+            securityContext: *sc
             resources:
               requests:
-                cpu: 50m
+                cpu: 20m
                 memory: 64Mi
               limits:
                 memory: 256Mi # upstream chart default (docker-compose parity)
@@ -202,7 +198,7 @@ spec:
             securityContext: *sc
             resources:
               requests:
-                cpu: 50m
+                cpu: 20m
                 memory: 64Mi
               limits:
                 memory: 256Mi # upstream chart default (docker-compose parity)
@@ -274,7 +270,7 @@ spec:
             securityContext: *sc
             resources:
               requests:
-                cpu: 100m
+                cpu: 35m
                 memory: 128Mi
               limits:
                 memory: 512Mi # upstream chart default (docker-compose parity)
@@ -298,10 +294,7 @@ spec:
             image:
               repository: valkey/valkey
               tag: "8-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f"
-            command:
-              - sh
-              - -c
-              - 'exec valkey-server --appendonly yes --requirepass "$VALKEY_PASSWORD"' # the shell expands the password into argv; env and /proc readers are same-trust-domain in this single-container pod
+            command: ["valkey-server", "--appendonly", "no", "--save", '""', "--requirepass", "$(VALKEY_PASSWORD)" # the shell expands the password into argv; env and /proc readers are same-trust-domain in this single-container pod
             env:
               TZ: "${CONFIG_TZ}"
               VALKEY_PASSWORD:
@@ -312,10 +305,9 @@ spec:
             securityContext: *sc
             resources:
               requests:
-                cpu: 100m
-                memory: 128Mi
+                cpu: 10m
               limits:
-                memory: 512Mi # upstream chart default (docker-compose parity)
+                memory: 150Mi # upstream chart default (docker-compose parity)
             probes:
               liveness:
                 enabled: true
@@ -379,11 +371,14 @@ spec:
       paca:
         hostnames: ["${APP_DNS_PACA}"]
         parentRefs:
-          - name: envoy-internal
+          - name: envoy-external
             namespace: ingress
-            sectionName: internal # TLS ends here; the four controllers serve plain HTTP behind it
+            sectionName: external # TLS ends here; the four controllers serve plain HTTP behind it
         labels:
           app.kubernetes.io/name: paca
+        annotations:
+          external-dns.alpha.kubernetes.io/target: "${DNS_CF}"
+          external-dns.alpha.kubernetes.io/cloudflare-proxied: "true"
         rules: # Gateway API evaluates the most specific match first; the list order mirrors that precedence
           - matches:
               - path:
@@ -535,12 +530,6 @@ spec:
           api:
             app:
               - path: /paca-plugins # whole-PVC mount; subPath dirs would be root:root on first boot (kubelet gap)
-      valkey-data:
-        existingClaim: paca-valkey-data
-        advancedMounts:
-          valkey:
-            app:
-              - path: /data
       tmp:
         type: emptyDir
         medium: Memory
@@ -561,6 +550,10 @@ spec:
       automountServiceAccountToken: false # scaffold hardening; agent-runner opts in per-controller
       enableServiceLinks: false
       securityContext:
+        runAsUser: 100
+        runAsGroup: 101
+        fsGroup: 101
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile: { type: "RuntimeDefault" } # api is rootless now; web/realtime/agent-runner/valkey still boot as root, PSA baseline is the ceiling
       affinity:
         nodeAffinity:
