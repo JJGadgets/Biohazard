@@ -8,7 +8,7 @@ Integration tests against the k8s-ir mock Kubernetes API, per [ADR-0007](../../d
 
 ## License caveat
 
-k8s-ir has **no LICENSE file** and no releases (GitHub reports `license: null`). The dependency is pinned by commit SHA and updated only manually via `task integration:pin SHA=<sha>`; do not redistribute its binaries. The owner directed this usage and signed off on the risk; see ADR-0007 "Risks and Mitigations". Upstream is fast-moving and unlicensed, so upstream-stream failures are expected, not repo regressions.
+k8s-ir is **Apache-2.0 licensed** (LICENSE added upstream in d04dd1f) and publishes releases v0.1.0-v0.2.0 with deb, tar.gz and SHA256SUMS assets; the v0.2.0 pin is licensed. The dependency stays pinned by commit SHA (tag v0.2.0) and is updated only manually via `task integration:pin SHA=<sha>`; do not redistribute its binaries. Upstream is fast-moving, so upstream-stream failures are expected, not repo regressions. See ADR-0007 Amendment 4.
 
 ## Local runs need an amd64 Linux VM
 
@@ -25,9 +25,9 @@ Local runs are best-effort. GHA is authoritative.
 
 GitHub `ubuntu-latest` (Ubuntu 24.04) sets `kernel.apparmor_restrict_unprivileged_userns=1`, which blocks unprivileged user namespace creation for the non-root `runner` user. k8s-ir's connected network modes need exactly that capability (`network_start`: userns, then `unshare(CLONE_NEWNET)`, then bridge setup).
 
-The Integration Tests workflow flips the knob before the tests: the permanent "Enable unprivileged user namespaces" step runs `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` (guarded, non-fatal) and then probes `unshare -Urn`. With the knob off, unprivileged userns+netns work, `network_capable()` succeeds, and the harness takes the **non-sudo** path — the upstream author's exact configuration (a non-root rootless server). The flip is scoped to the ephemeral job VM only. Evidence: fork runs 50522253205 and 50522806406 showed the flip succeeds and a non-root rootless+catalog server creates workloads cleanly; by contrast a **root** server with the catalog returned HTTP 500 on Deployment creation (bare Pods still worked), which is why the unprivileged path is preferred.
+The Integration Tests workflow flips the knob before the tests: the permanent "Enable unprivileged user namespaces" step runs `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` (guarded, non-fatal) and then probes `unshare -Urn`. With the knob off, unprivileged userns+netns work, `network_capable()` succeeds, and the harness takes the **non-sudo** path — the upstream author's exact configuration (a non-root rootless server). The flip is scoped to the ephemeral job VM only. Evidence: fork runs 50522253205 and 50522806406 showed the flip succeeds and a non-root rootless+catalog server creates workloads cleanly; by contrast a **root** server with the catalog returned HTTP 500 on Deployment creation (bare Pods still worked), which is why the unprivileged path is preferred (that root+catalog 500 is fixed upstream at v0.2.0; see below).
 
-The harness still auto-detects the capability before every connected-mode server start: `network_capable()` runs `timeout 5 unshare -Urn true` (the exact op class k8s-ir needs). If it fails and passwordless sudo exists, the server is launched under sudo as a fallback for environments where the knob cannot be flipped; the wrapper records the root server pid in `.local/k8s-ir-work/server.pid` (via `exec`, so the pidfile holds the real server pid), and `server_stop` kills it with `sudo -n kill` (escalating to KILL), so the root server is never orphaned. Set `K8S_IR_SUDO=0` to force the unprivileged path or `K8S_IR_SUDO=1` to force sudo; auto-detection is the default. Isolated mode never uses sudo (it needs no netns). Known sudo-mode limitation: a root server with the catalog 500s on Deployment creation (bare Pods work), so prefer the knob-flip path on GitHub runners.
+The harness still auto-detects the capability before every connected-mode server start: `network_capable()` runs `timeout 5 unshare -Urn true` (the exact op class k8s-ir needs). If it fails and passwordless sudo exists, the server is launched under sudo as a fallback for environments where the knob cannot be flipped; the wrapper records the root server pid in `.local/k8s-ir-work/server.pid` (via `exec`, so the pidfile holds the real server pid), and `server_stop` kills it with `sudo -n kill` (escalating to KILL), so the root server is never orphaned. Set `K8S_IR_SUDO=0` to force the unprivileged path or `K8S_IR_SUDO=1` to force sudo; auto-detection is the default. Isolated mode never uses sudo (it needs no netns). The root+catalog HTTP 500 seen at the old pin is fixed upstream: v0.2.0 fail-fasts at startup when the server user cannot write the catalog (same-user contract), and upstream `tests/network/catalog_root.py` proves a root-owned catalog with a root server works. The harness chowns the catalog dir to root before a sudo launch, so sudo mode requires a root-owned catalog. The reverse also holds: after a sudo-mode run the catalog stays root-owned, so a later non-sudo run fail-fasts at the same-user startup check until the catalog is regenerated (`task integration:clean`, or remove the catalog dir). The knob-flip + non-root path remains the preferred and proven configuration on GitHub runners.
 
 Local Linux VMs where `unshare -Urn` works keep the ordinary non-sudo path, unchanged.
 
@@ -56,12 +56,20 @@ Note: test 06 serves the seeded repo over loopback HTTP using `git http-backend`
 
 ## Version pins
 
-- k8s-ir: submodule at `tests/integration/k8s-ir`, pinned SHA `90e898c51af012d6fd87b6791bc58edf959debe0` (2026-12-19). One pin lives in `.taskfiles/integration/Taskfile.dist.yaml` (also exported as `K8S_IR_SHA` by the workflow); `lib.sh` asserts the checkout HEAD equals it and fails otherwise. Bump manually with `task integration:pin SHA=<sha>`.
+- k8s-ir: submodule at `tests/integration/k8s-ir`, pinned at upstream tag v0.2.0 = SHA `2af02961782799163252ca3af11028be8e63850c` (released 2026-12-20). One pin lives in `.taskfiles/integration/Taskfile.dist.yaml` (also exported as `K8S_IR_SHA` by the workflow); `lib.sh` asserts the checkout HEAD equals it and fails otherwise. Bump manually with `task integration:pin SHA=<sha>`.
 - Bazel: 9.3.2 (submodule `.bazelversion`; do not drift). bazelisk resolves it.
 - Nix: the nixpkgs channel revision available on the runner/VM (`nixos-25.05` in the workflow); Renovate can track it later.
 - kubectl: the harness uses whatever kubectl is on PATH — the repo's mise pin (1.35.4) locally, or kubectl v1.34.1 (sha256 `7721f265e18709862655affba5343e85e1980639395d5754473dafaadcaa69e3`, the upstream pin) in GHA. This skew vs upstream's tested client is documented; revisit in a follow-up ADR if it causes behavior differences.
 - Flux CLI v2.10.2 (sha256 `bb8d4e122bbd22224ecbbd519e0ef65d74e2468410f4293ad56926d1db769544`) and the four controller binary layers (digests in `tests/integration/tests/06-flux-reconcile.sh`, matching the submodule `MODULE.bazel`) for the guarded reconcile test.
 - Canary images: referenced by exact k8s-ir catalog names (`registry.k8s.io/e2e-test-images/busybox:1.37.0-1`); upstream digest-pins them.
+
+### Upstream changes consumed at v0.2.0
+
+- metav1.Status JSON API errors instead of raw HTML (upstream `pkg/apiserver/error.ll`).
+- Unhealthy Events on failed readiness probes.
+- Kubernetes NetworkPolicy objects plus dual-stack TCP/UDP Services; policies are eBPF-mode-only, so the cilium.io/v2 filter workaround stays.
+- Rolling-update surge/unavailable semantics; ready backends stay during rollouts.
+- Apache-2.0 LICENSE (closes the license caveat above).
 
 ## Security posture
 

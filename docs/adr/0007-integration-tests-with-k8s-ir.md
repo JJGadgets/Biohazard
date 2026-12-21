@@ -193,3 +193,58 @@ Related ADRs:
 
 - ADR-0004: Migrate PR Review/Diff CI from flux-local to in-cluster konflate — no conflict; konflate covers render/diff review, this ADR adds an apply-and-run integration layer.
 - Pre-existing ADR-0004/0005 duplicate-numbered files: unrelated to this decision; renumbering is out of scope.
+
+## Amendment 4: Bump the k8s-ir pin to upstream tag v0.2.0
+
+Date: 2026-12-21. Status: Accepted. This is the fourth amendment to this ADR and is append-only: the original decision text and the three prior amendments (nixpkgs revision pinning, runner-capability findings, Apache-2.0 license note) are unchanged; where any of them conflicts with this amendment, this amendment supersedes.
+
+### Context
+
+- The license update in Risks and Mitigations recorded that the pin `90e898c5` PREDATES upstream's Apache-2.0 LICENSE (commit d04dd1f) and that bumping the pin to a licensed snapshot is an optional follow-up requiring re-verification. This amendment executes that follow-up.
+- Upstream whazor/k8s-ir now publishes GitHub releases v0.1.0-v0.2.0: v0.1.0 and v0.1.1 ship `k8s-ir_<ver>_amd64.deb` plus `SHA256SUMS`; v0.1.2 and v0.2.0 add `k8s-ir_<ver>_amd64.tar.gz`. The original decision's statements that there are no GitHub releases and that the pin is unlicensed are superseded.
+- The repo's version-pinning rule prefers tagged releases over floating main SHAs.
+- `origin/main` is `d6242a4`, 26 commits ahead of the old pin; the 3 commits after v0.2.0 are CI-verification (8f07049) and blog/article content only — no functional delta relevant to this harness.
+
+### Decision
+
+Bump the submodule pin from `90e898c51af012d6fd87b6791bc58edf959debe0` (2026-12-19) to upstream tag **v0.2.0** = commit `2af02961782799163252ca3af11028be8e63850c` (released 2026-12-20).
+
+Mechanism unchanged: the submodule gitlink plus the three SHA constants — the `K8S_IR_PIN` default in `tests/integration/lib.sh`, `K8S_IR_SHA` in `.taskfiles/integration/Taskfile.dist.yaml`, and the env var in `.github/workflows/integration.yaml` — all bumped via the existing task `integration:pin`.
+
+### License risk closed
+
+The v0.2.0 pin includes the Apache-2.0 LICENSE added in d04dd1f. The "No upstream LICENSE at the pinned snapshot" risk item and the matching Negative consequence ("an unlicensed, no-release dependency") are superseded: the dependency is now Apache-2.0-licensed and release-tagged. The remaining mitigations (pinned SHA + manual `integration:pin`, no automerge, no redistribution) still apply.
+
+### Upstream issue dispositions
+
+All eight issues filed against whazor/k8s-ir by ciel-shieru remain OPEN upstream; the fixes below are commit-inferred, not formally closed.
+
+1. **#1 — Deployment creation HTTP 500 as root with catalog: FIXED.** Upstream 3289833 adds a startup same-user check in `pkg/network/setup.ll` ("K8S_IR_IMAGES is not writable in the runtime namespace. Prepare the catalog and run the server as the same user.") — fail-fast at startup instead of a later 500. Upstream test `tests/network/catalog_root.py` proves root-owned catalog + root server works (Deployment 201 + Ready pod). Consequence for this harness: the sudo fallback in `lib.sh` `server_start` must chown the catalog dir to root (`sudo -n chown -R root`) before launching a root server, because the catalog is prepared by the invoking user. DECISION (lead): KEEP the sudo fallback with the chown adaptation — it remains the only path for environments where the apparmor knob cannot be flipped; the knob-flip + non-root path stays the preferred/proven GHA configuration.
+2. **#2 — silent exit 1 with catalog+isolated: FIXED (loud errors).** 3289833 makes `pkg/runtime/catalog.ll` print stderr diagnostics (`Cannot enter K8S_IR_IMAGES` / `Cannot read catalog.json` / `Cannot load catalog.json`) and null-checks event allocation. The catalog still requires a connected network mode (upstream docs) — our finding stands.
+3. **#3 — raw HTML errors: FIXED.** 3289833 adds `pkg/apiserver/error.ll`: all API errors are metav1.Status JSON (kind Status, apiVersion v1, status Failure, code, reason, message), wired through `cmd/server/main.ll`.
+4. **#4 — prebuilt artifacts + CI docs: FIXED.** Releases v0.1.0-v0.2.0 (v0.1.0/v0.1.1: amd64 deb + SHA256SUMS; v0.1.2/v0.2.0: amd64 deb + tar.gz + SHA256SUMS); `action.yml` + `.github/action/start.js|stop.js` (downloads release package with SHA256SUMS verification, flips `kernel.apparmor_restrict_unprivileged_userns=0` and restores it, runs k8s-ir-prepare, starts server, exports KUBECONFIG/url/kubeconfig/images); `packaging/` (deb/tar.gz build, sign, test); README "Run in GitHub Actions". Upstream `published.yml` consumes `whazor/k8s-ir@v0.2.0` on ubuntu-24.04 end-to-end (install -> readyz -> `kubectl create deployment canary --image=registry.k8s.io/e2e-test-images/busybox:1.37.0-1` -> `kubectl wait --for=condition=Ready pod`).
+5. **#5 — Events + exact image refs: PARTIALLY addressed.** 605c914 adds Unhealthy Events on failed readiness probes (upstream `gitops.py` asserts `/api/v1/namespaces/default/events` reason Unhealthy). README documents exact catalog keys including registry+tag. Broader workload-lifecycle events still open.
+6. **#6 — standalone lifecycle runner + git GitOps server: NOT addressed.** Upstream `tests/cluster-template/gitops.py` remains an in-repo Bazel test. Our `git-http-server.py` stays.
+7. **#7 — CNP inert outside eBPF: NOT addressed.** v0.2.0 docs: eBPF mode only accepts Cilium/K8s NetworkPolicy objects; other modes reject policy writes. v0.2.0 adds real Kubernetes NetworkPolicy support (label selectors, ipBlock, named ports, UDP, port ranges) but eBPF-mode-only. Our cilium.io/v2 filter workaround stays; tests 02-04 keep filtering CNPs.
+8. **#8 — oci:prepare contract: PARTIALLY addressed.** `tools/oci/prepare.py` refactored (validates `--image` against index up front, `write_catalog` split out); README documents root/sudo/same-user + parent-path contract; new `packaging/k8s-ir-prepare` wrapper. Our `bazel run //tools/oci:prepare -- <abs-new-dir>` invocation unchanged and still valid.
+
+### Other deltas consumed
+
+- Apache-2.0 LICENSE (d04dd1f).
+- v0.2.0: Kubernetes NetworkPolicy + dual-stack TCP/UDP Services; rolling-update surge/unavailable semantics (605c914 keeps ready backends during rollouts and reports failed readiness probes); 2fc59fd renames the Bazel test rule to `k8s_test` (no impact — our harness uses no Bazel test rules).
+- Build surface grows: the `@tools` rule in `build/tools.bzl` now also realizes postgresql_17, criu, fuse3, glibc.bin; `MODULE.bazel.lock` adds sqlite-amalgamation/jansson-deb. The `//:server` genrule is unchanged (Nix clang-linked, URL-first stdout, `/readyz` unchanged). kubectl pin still v1.34.1; flux controller digests in MODULE.bazel identical to test 06's hardcoded ones; catalog image set unchanged (busybox 1.37.0-1 same digest); `.bazelversion` still 9.3.2.
+- Deployment status conditions still expose Available only, NOT Ready (`workloads.schema.sql`) — our readiness workaround (readyReplicas + Pod Ready condition polling) remains necessary.
+
+### Rejected / deferred alternatives
+
+- **Upstream GitHub Action (`whazor/k8s-ir@v0.2.0`) replacing the Nix+Bazel build and server-start steps.** Rejected/deferred for this amendment: a larger harness refactor than a pin bump, and the current build path is proven green (fork run 50525038349). Recorded as a future simplification option.
+- **Optional eBPF-mode k8s NetworkPolicy test exploiting v0.2.0's new Kubernetes NetworkPolicy support.** Out of scope; separate follow-up.
+
+### Verification plan
+
+- Local macOS cannot run the cluster harness (k8s-ir needs Linux userns/mounts/bridge; catalog is amd64-only). Locally runnable: test 01 render-only, `kustomize build`, shell static checks, `task k8s:conformance`.
+- Runtime verification via GHA fork-dispatch on ciel-shieru/Biohazard (`workflow_dispatch` of `integration.yaml` on the feature branch), expecting tests 01-04 to pass and 05/06 to skip (capability-guarded).
+
+### What remains valid
+
+Everything else in ADR-0007 stands unchanged: the cluster profile, harness layout, Taskfile namespace, workflow design, runtime posture, and the pinning mechanism. This amendment changes only the pinned commit and supersedes the no-releases and unlicensed-pin statements.

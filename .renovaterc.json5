@@ -34,7 +34,7 @@
   // "schedule": ["on saturday"], // TODO: re-add it when I stop being a shut-in NEET
   // NOTE: forward slashes do not need escaping on Renovate, and a proper escape backslash needs double backslashes because JSON moment
   "ignorePaths": ["**/archive/**", "**/.archive/**", "**/**.sops.**", "./.git", "**/ignore/**",
-    "tests/integration/k8s-ir/**", // unlicensed no-release pin; bump manually via task integration:pin (ADR-0007)
+    "tests/integration/k8s-ir/**", // Keep at upstream tag v0.2.0; bump manually with task integration:pin (ADR-0007).
     "kube/clusters/integration/apps/canary/deployment.yaml"], // canary image is a k8s-ir catalog name, not a registry image
   "ignoreDeps": ["tests/integration/k8s-ir"], // guards the manual k8s-ir submodule pin if git-submodules is ever enabled
   "lockFileMaintenance": { "enabled": true }, // for uv.lock or Nix or whatnot

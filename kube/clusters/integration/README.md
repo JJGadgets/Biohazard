@@ -15,10 +15,10 @@ Apply with `kustomize build kube/clusters/integration/flux | kubectl apply --val
 ## k8s-ir limits this profile works around
 
 - Label selectors are one label requirement plus `metadata.name`; the canary selector uses a single `app` label.
-- No k8s NetworkPolicy objects; Cilium policies only, and they are refused outside eBPF mode (see the note at the top). The pair in `apps/canary/netpol.yaml` is the eBPF fixture for guarded stretch test 05.
+- k8s NetworkPolicy objects are served from v0.2.0, but eBPF-mode only: rootless mode still refuses policy writes, so the Cilium pair and the tests 02-04 filtering stay. The pair in `apps/canary/netpol.yaml` is the eBPF fixture for guarded stretch test 05.
 - Catalog images only; the canary image is referenced by its exact catalog name.
 - Probes work in catalog mode; the Ready condition is checked separately from the Running phase.
-- Single node named `local`; no PV manager; no rolling-update strategy.
+- Single node named `local`; no PV manager; rolling updates now have surge/unavailable semantics (upstream 605c914).
 
 ## Deliberate exclusions
 
