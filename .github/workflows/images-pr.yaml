@@ -93,9 +93,8 @@ jobs:
             echo "any=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # Inline build lane: cross-repo fork PRs cannot validate a relative reusable-workflow call to a file that is absent from the base default branch; images-build.yaml remains the source of truth for pushed builds.
   prepare:
-    name: Prepare build matrices
+    name: Prepare build matrices # inline build lane: fork PRs cannot load reusable workflow files that are absent from the base default branch
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -137,7 +136,7 @@ jobs:
   build:
     name: Build ${{ matrix.image.name }} (${{ matrix.image.platform }})
     needs: prepare
-    if: ${{ toJSON(fromJSON(needs.prepare.outputs.matrices).imagePlatforms) != '[]' && toJSON(fromJSON(needs.prepare.outputs.matrices).imagePlatforms) != '' }}
+    if: ${{ needs.prepare.result == 'success' && toJSON(fromJSON(needs.prepare.outputs.matrices).imagePlatforms) != '[]' && toJSON(fromJSON(needs.prepare.outputs.matrices).imagePlatforms) != '' }}
     runs-on: ${{ matrix.image.runner }} # native runner per platform arch, no QEMU
     permissions:
       contents: read # the PR lane builds without pushing, so package write stays out
@@ -187,6 +186,7 @@ jobs:
         id: outputs
         shell: bash
         run: |
+          set -euo pipefail
           image_name="ghcr.io/${LOWERCASE_REPO_OWNER}/${{ matrix.image.name }}:zztesting"
           {
             echo "image_name=${image_name}"
