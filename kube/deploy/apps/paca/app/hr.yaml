@@ -371,6 +371,9 @@ spec:
       paca:
         hostnames: ["${APP_DNS_PACA}"]
         parentRefs:
+          - name: envoy-internal
+            namespace: ingress
+            sectionName: internal
           - name: envoy-external
             namespace: ingress
             sectionName: external # TLS ends here; the four controllers serve plain HTTP behind it
