@@ -173,3 +173,4 @@ Companion ADRs (to be written):
 - Implementation tracking lives outside this ADR (the migration mapping table and the migrated `image/` trees).
 - The first pilot push must verify GHCR package linkage across the repo boundary before the full migration proceeds.
 - ADR-0010 and ADR-0011 follow from this record; any change to the layout, lanes, or wind-down would supersede or amend this record via a new ADR.
+- **Errata (2026-12-21, HLT-1 review).** The "OCI base label" item in Context research finding 3 was never applied as a label in either baseline lineage: label_type was computed but never consumed (git log -S 'label_type' over .github/workflows/ = zero commits). The integration drops label_type from the build matrix and keeps `base` as validated metadata only. No decision changed; this record is unchanged elsewhere.
