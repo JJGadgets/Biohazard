@@ -45,6 +45,7 @@ RUNNER_AMD64 = "ubuntu-24.04"
 RUNNER_ARM64 = "ubuntu-24.04-arm"
 
 KUBE_IMAGE_RE = re.compile(r"^kube/(?:.*/)?image[^/]*/(?:[^/]+/)?image\.yaml$")
+VERSION_RE = re.compile(r"^[A-Za-z0-9._+~-]+$") # resolved version charset; newlines and shell metacharacters fail closed
 
 
 def eprint(*args, **kwargs):
@@ -147,7 +148,7 @@ def get_published_version(image_name):
     return None
 
 
-def get_image_metadata(root, rel, meta, channels_filter=None, force=False):
+def get_image_metadata(root, rel, meta, channels_filter=None, force=False, strict=False):
     """Build matrix entries for one image definition (port of get_image_metadata)."""
     image_dir = os.path.dirname(rel)
     images_to_build = {"images": [], "imagePlatforms": []}
@@ -164,8 +165,15 @@ def get_image_metadata(root, rel, meta, channels_filter=None, force=False):
         channel_name = channel.get("name", "")
         version = resolve_version(root, image_dir, version_block, channel_name)
         if not version:
+            # strict runs (named apps or push lane) must not silently drop an image
+            if strict:
+                print(f"::error::{rel}: no version resolved for channel {channel_name!r}; strict runs fail closed", file=sys.stderr)
+                sys.exit(1)
             eprint(f"{rel}: no version resolved for channel {channel_name!r}, skipping")
             continue
+        if not VERSION_RE.match(version):
+            print(f"::error::{rel}: resolved version for channel {channel_name!r} contains invalid characters", file=sys.stderr)
+            sys.exit(1)
 
         # Image Name: stable channels publish as <app>, others as <app>-<channel>
         to_build = {}
@@ -234,7 +242,10 @@ def main():
     parser.add_argument("--apps", default="all", help="comma-separated image app names, or 'all'")
     parser.add_argument("--channels", default="", help="comma-separated channel name filter")
     parser.add_argument("--force", action="store_true", help="rebuild even when the version is published")
+    parser.add_argument("--strict", action="store_true", help="fail closed on unresolvable versions even for unnamed all-runs")
     args = parser.parse_args()
+    # named apps always fail closed; --strict extends that to unnamed runs (push lane)
+    strict = args.strict or args.apps != "all"
 
     root = os.path.abspath(args.root)
     if not os.environ.get("TOKEN"):
@@ -256,7 +267,7 @@ def main():
                 sys.exit(f'Image "{app}" not found')
             for rel in available[app]:
                 meta = load_image_yaml(os.path.join(root, rel))
-                result = get_image_metadata(root, rel, meta, channels_filter=channels_filter, force=args.force)
+                result = get_image_metadata(root, rel, meta, channels_filter=channels_filter, force=args.force, strict=strict)
                 images_to_build["images"].extend(result["images"])
                 images_to_build["imagePlatforms"].extend(result["imagePlatforms"])
     else:
@@ -265,7 +276,7 @@ def main():
             if not isinstance(meta, dict) or not meta.get("app"):
                 eprint(f"{rel}: skipping (no valid app field)")
                 continue
-            result = get_image_metadata(root, rel, meta, channels_filter=channels_filter, force=args.force)
+            result = get_image_metadata(root, rel, meta, channels_filter=channels_filter, force=args.force, strict=strict)
             images_to_build["images"].extend(result["images"])
             images_to_build["imagePlatforms"].extend(result["imagePlatforms"])
 

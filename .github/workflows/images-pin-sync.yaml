@@ -7,6 +7,7 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - "kube/**/image*/**/image.yaml"
+      - "kube/**/image*/image.yaml" # belt-and-braces: direct-form image.yaml paths always trigger
       - "images/**/image.yaml"
   schedule:
     - cron: "45 4 * * *" # daily 04:45 UTC, offset from the 04:30 images-scheduled rebuild
@@ -83,12 +84,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          trap 'rm -f "${CRED_FILE:-}" "${REWRITTEN:-}"' EXIT # credential and scratch files never outlive the step
           REWRITTEN=$(mktemp)
           python3 .github/scripts/images/sync_pins.py --rewritten-out "$REWRITTEN"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           mapfile -t FILES < "$REWRITTEN" # targeted add: only image.yaml files sync_pins rewrote
-          rm -f "$REWRITTEN"
           if (( ${#FILES[@]} > 0 )); then
             git add -- "${FILES[@]}"
           fi
@@ -100,7 +101,6 @@ jobs:
           CRED_FILE=$(mktemp) # token flows via the credential helper, never in argv
           printf 'protocol=https\nhost=github.com\nusername=x-access-token\npassword=%s\n' "$TOKEN" | git -c "credential.helper=" -c "credential.helper=store --file=${CRED_FILE}" credential approve
           git -c "credential.helper=" -c "credential.helper=store --file=${CRED_FILE}" push "https://x-access-token@github.com/${REPO}.git" "HEAD:refs/heads/${HEAD_REF}"
-          rm -f "$CRED_FILE"
 
   scheduled:
     name: Sync pins on schedule
@@ -126,7 +126,23 @@ jobs:
         shell: bash
         run: pip install -r .github/scripts/images/requirements.txt
 
-      - name: Generate Short Lived OAuth App Token (ghs_*) # bot-app pattern per flux-localhost-build (ADR-0010 decision 3)
+      - name: Check pin drift # check needs no token (public raw fetch); the bot token is minted only when drift exists
+        id: drift
+        env:
+          PYTHONDONTWRITEBYTECODE: "1" # no bytecode in the checkout: commits stay clean
+        shell: bash
+        run: |
+          set -uo pipefail
+          status=0
+          python3 .github/scripts/images/sync_pins.py --check || status=$?
+          case "$status" in
+            0) echo "drift=false" >> "$GITHUB_OUTPUT" ;;
+            1) echo "drift=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::sync_pins.py --check failed (fetch or parse error, status ${status})" >&2; exit "$status" ;;
+          esac
+
+      - name: Generate Short Lived OAuth App Token (ghs_*) # bot-app pattern per flux-localhost-build (ADR-0010 decision 3); minted only when drift exists
+        if: ${{ steps.drift.outputs.drift == 'true' }}
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: oauth-token
         with:
@@ -134,6 +150,7 @@ jobs:
           private-key: ${{ secrets.BOT_JWT_PRIVATE_KEY }}
 
       - name: Sync pins and open PR # bot-app token: the sync PR triggers workflows like any human PR
+        if: ${{ steps.drift.outputs.drift == 'true' }}
         env:
           TOKEN: ${{ steps.oauth-token.outputs.token }}
           REPO: ${{ github.repository }}
@@ -141,6 +158,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          trap 'rm -f "${CRED_FILE:-}" "${REWRITTEN:-}"' EXIT # credential and scratch files never outlive the step
           BRANCH="chore/images-sync-pins-$(date -u +%Y%m%d)"
           REWRITTEN=$(mktemp)
           git config user.name "github-actions[bot]"
@@ -148,7 +166,6 @@ jobs:
           git checkout -b "$BRANCH"
           python3 .github/scripts/images/sync_pins.py --rewritten-out "$REWRITTEN"
           mapfile -t FILES < "$REWRITTEN" # targeted add: only image.yaml files sync_pins rewrote
-          rm -f "$REWRITTEN"
           if (( ${#FILES[@]} > 0 )); then
             git add -- "${FILES[@]}"
           fi
@@ -160,7 +177,6 @@ jobs:
           CRED_FILE=$(mktemp) # token flows via the credential helper, never in argv
           printf 'protocol=https\nhost=github.com\nusername=x-access-token\npassword=%s\n' "$TOKEN" | git -c "credential.helper=" -c "credential.helper=store --file=${CRED_FILE}" credential approve
           git -c "credential.helper=" -c "credential.helper=store --file=${CRED_FILE}" push --force "https://x-access-token@github.com/${REPO}.git" "$BRANCH" # force: same-day reruns update the bot branch
-          rm -f "$CRED_FILE"
           EXISTING_PR=$(GH_TOKEN="$TOKEN" gh pr list --repo "$REPO" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
           if [[ -n "$EXISTING_PR" ]]; then
             echo "PR #${EXISTING_PR} is already open for ${BRANCH}; the branch was updated."

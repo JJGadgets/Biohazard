@@ -1007,6 +1007,152 @@ def test_renovate_git_refs_manager():
     check("fixture: tests/fixtures excluded from discovery", not any("tests/fixtures" in rel for rel in discovered), discovered)
 
 
+def test_validate_version_charset(root, tmp):
+    # L3: version.pinned charset rejects shell metacharacters and newlines
+    cases = {
+        "semicolon": '  pinned: "1.2.3;rm -rf /"',
+        "backtick": "  pinned: '1.2.3`id`'",
+        "newline": '  pinned: "1.2.3\\nrm -rf /"',
+    }
+    for label, replacement in cases.items():
+        broken = os.path.join(tmp, "charset-" + label)
+        shutil.copytree(root, broken)
+        broken_yaml = os.path.join(broken, "kube/deploy/apps/alpha/image/image.yaml")
+        with open(broken_yaml, "r", encoding="utf-8") as handle:
+            text = handle.read()
+        assert '  pinned: "1.2.3"' in text, "fixture drift: pinned line not in alpha image.yaml"
+        with open(broken_yaml, "w", encoding="utf-8") as handle:
+            handle.write(text.replace('  pinned: "1.2.3"', replacement, 1))
+        result = run([sys.executable, VALIDATE, broken])
+        check(f"validate: rejects version charset {label}", result.returncode == 1, result.stdout.decode() + result.stderr.decode())
+    # valid charset characters still pass
+    good = os.path.join(tmp, "charset-good")
+    shutil.copytree(root, good)
+    good_yaml = os.path.join(good, "kube/deploy/apps/alpha/image/image.yaml")
+    with open(good_yaml, "r", encoding="utf-8") as handle:
+        text = handle.read()
+    with open(good_yaml, "w", encoding="utf-8") as handle:
+        handle.write(text.replace('  pinned: "1.2.3"', '  pinned: "2.0.0-rc1+build.meta~1"', 1))
+    result = run([sys.executable, VALIDATE, good])
+    check("validate: accepts valid version charset", result.returncode == 0, result.stdout.decode() + result.stderr.decode())
+
+
+DUPLICATE_UPSTREAM_YAML = """---
+app: dupapp
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+  upstream:
+    repository: https://github.com/owner/repo
+    ref: main
+    commit: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    dockerfile: Dockerfile
+    dockerfileSha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    commit: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+version:
+  pinned: "1.0.0"
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false
+"""
+
+
+def test_validate_duplicate_upstream_keys(root, tmp):
+    # I8: the raw-text duplicate guard covers commit and repository too
+    broken = os.path.join(tmp, "dup-upstream")
+    shutil.copytree(root, broken)
+    image_dir = os.path.join(broken, "images/dupapp")
+    write(os.path.join(image_dir, "image.yaml"), DUPLICATE_UPSTREAM_YAML)
+    write(os.path.join(image_dir, "Dockerfile"), "FROM scratch\n")
+    result = run([sys.executable, VALIDATE, broken])
+    check("validate: rejects duplicate upstream commit key", result.returncode == 1 and b"commit appears 2 times" in result.stderr, result.stdout.decode() + result.stderr.decode())
+    dup_repo = DUPLICATE_UPSTREAM_YAML.replace("    repository: https://github.com/owner/repo\n", "    repository: https://github.com/owner/repo\n    repository: https://github.com/owner/other\n", 1)
+    write(os.path.join(image_dir, "image.yaml"), dup_repo)
+    result = run([sys.executable, VALIDATE, broken])
+    check("validate: rejects duplicate upstream repository key", result.returncode == 1 and b"repository appears 2 times" in result.stderr, result.stdout.decode() + result.stderr.decode())
+
+
+def test_upstream_fetch_repo_re():
+    # I4: tightened GitHub owner/repo charset
+    sys.path.insert(0, SCRIPTS_DIR)
+    import upstream_fetch
+    re_obj = upstream_fetch.REPO_URL_RE
+    valid = [
+        ("https://github.com/valid-owner/valid.repo", ("valid-owner", "valid.repo")),
+        ("https://github.com/JJGadgets/containers", ("JJGadgets", "containers")),
+        ("https://github.com/foo/bar.git", ("foo", "bar")),
+        ("https://github.com/foo/my_repo-x.y", ("foo", "my_repo-x.y")),
+    ]
+    for url, groups in valid:
+        match = re_obj.match(url)
+        check(f"upstream_fetch: accepts {url}", bool(match) and (match.group(1), match.group(2)) == groups, url)
+    invalid = [
+        "https://github.com/./x",
+        "https://github.com/foo/.",
+        "https://github.com/foo/..",
+        "https://github.com/foo/bar-",
+        "https://github.com/-foo/bar",
+        "https://gitlab.com/foo/bar",
+    ]
+    for url in invalid:
+        check(f"upstream_fetch: rejects {url}", re_obj.match(url) is None, url)
+
+
+FLAKY_IMAGE_YAML = """---
+app: flaky
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+version:
+  script: ci/latest.sh
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false
+"""
+
+
+def test_prepare_strict_fail_closed(root, tmp):
+    # L2: unresolvable versions fail closed for named apps and strict runs
+    flaky_root = os.path.join(tmp, "flaky-repo")
+    shutil.copytree(root, flaky_root)
+    image_dir = os.path.join(flaky_root, "images/flaky")
+    write(os.path.join(image_dir, "image.yaml"), FLAKY_IMAGE_YAML)
+    write(os.path.join(image_dir, "Dockerfile"), "FROM scratch\n")
+    write(os.path.join(image_dir, "ci/latest.sh"), "#!/usr/bin/env bash\nprintf ''\n")  # empty output simulates a transient API outage
+    result = run([sys.executable, PREPARE, "--root", flaky_root, "--apps", "flaky"])
+    check("prepare: named app with empty version fails closed", result.returncode == 1 and b"::error::" in result.stderr and b"flaky" in result.stderr, result.stderr.decode())
+    result = run([sys.executable, PREPARE, "--root", flaky_root, "--apps", "all", "--strict"])
+    check("prepare: strict all-run with empty version fails closed", result.returncode == 1 and b"::error::" in result.stderr, result.stderr.decode())
+    result = run([sys.executable, PREPARE, "--root", flaky_root, "--apps", "all"])
+    check("prepare: unnamed rolling run keeps skip behavior", result.returncode == 0 and b"flaky" not in result.stdout, result.stderr.decode())
+    matrices = json.loads(result.stdout.decode())
+    check("prepare: unnamed rolling run excludes the flaky image", all(i["name"] != "flaky" for i in matrices["images"]), matrices["images"])
+
+
+def test_prepare_version_charset(root, tmp):
+    # L3: resolved versions with shell metacharacters fail closed
+    bad_root = os.path.join(tmp, "bad-version-repo")
+    shutil.copytree(root, bad_root)
+    image_dir = os.path.join(bad_root, "images/badver")
+    write(os.path.join(image_dir, "image.yaml"), FLAKY_IMAGE_YAML.replace("app: flaky", "app: badver"))
+    write(os.path.join(image_dir, "Dockerfile"), "FROM scratch\n")
+    write(os.path.join(image_dir, "ci/latest.sh"), "#!/usr/bin/env bash\nprintf '1.0;rm -rf /'\n")
+    result = run([sys.executable, PREPARE, "--root", bad_root, "--apps", "badver"])
+    check("prepare: resolved version charset failure fails closed", result.returncode == 1 and b"::error::" in result.stderr and b"invalid characters" in result.stderr, result.stderr.decode())
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="images-tests-")
     try:
@@ -1018,6 +1164,11 @@ def main():
         test_validate_failures(root, tmp)
         test_validate_upstream_patches(root, tmp)
         test_validate_name_collisions(root, tmp)
+        test_validate_version_charset(root, tmp)
+        test_validate_duplicate_upstream_keys(root, tmp)
+        test_upstream_fetch_repo_re()
+        test_prepare_strict_fail_closed(root, tmp)
+        test_prepare_version_charset(root, tmp)
         test_prepare_matrix(root)
         test_prepare_filters(root)
         test_bazel_lane(root)

@@ -335,6 +335,10 @@ pattern, so they trigger workflows like any human PR).
 - **skip-if-published** is active only when a GitHub token is provided to
   the prepare step; without a token everything builds (this is what keeps
   fork PR builds working). `force` overrides skipping.
+- **Fail-closed version resolution**: when an image is named explicitly
+  (`--apps`) or the push lane runs (`--strict`), an unresolvable version
+  fails the run instead of skipping; only unnamed all-runs keep the skip
+  behavior (the next day's schedule retries).
 - **Per-platform builds** run one job per image per platform, each pushing
   by digest; the merge job then creates the tagged multi-arch manifest with
   `docker buildx imagetools create` and fails the run (status gate) if any
@@ -417,10 +421,31 @@ actions are allowed.
   checksum-verified.
 - Trust boundary for workflow expressions: `matrix.image.*` values come from
   the repo-owned `image.yaml` files; `validate.py` validates them on every
-  PR and the build workflow re-validates them before building. Structured
-  values (tags, platforms) pass through `toJSON` and `jq`, not raw
-  interpolation. Workflow inputs never enter run-block script text; boolean
-  inputs (`PUSH`, `FORCE`) reach the shell only as env values.
+  PR and the build workflow re-validates them before building. Every matrix
+  field reaches run blocks through `env:` values, quoted in the script;
+  structured values (tags, platforms) pass through `toJSON` and `jq`. No
+  run-block script text carries raw `${{ }}` interpolation. Workflow inputs
+  likewise reach the shell only as env values (`PUSH`, `FORCE`, `APPS`).
+
+## Inherited Risk Register
+
+The migrated Dockerfiles carry pre-audit supply-chain risks inherited from
+the containers repo. The follow-up path is Renovate `docker:pinDigests`
+(digest pins), explicit checksum pins for downloads and ADDs, and
+commit-pinned refs for mutable sources. These items do not block the
+migration; each is a follow-up PR per image.
+
+| Image(s) | Inherited risk |
+| --- | --- |
+| fava, samba-debian, redbot, k8s-crd-extractor, goatcounter, bird, radicale, talosctl-image-pull-agent, fortidynasync, musepack, rclone | Digestless base or toolchain FROM lines (debian:12, debian:12.2-slim, python:3.11-slim-bookworm, alpine:3.19.x/3.20, alpine:${ALPINE_VERSION}, ${VERSION} tags; radicale's digestless alpine:3.20.1 'jj' stage) |
+| talosctl-image-pull-agent | Fully mutable source: digestless talosctl:v${VERSION} plus a webhook fetch from /releases/latest/download |
+| joplin | Hardcoded server tag; tag drift between the version script (2.13.5-beta) and the fetched content (2.14.2-beta) |
+| amd-gpu-dra-driver, cryptpad-sso, forticertinetes | ADD lines pinned by git tag (tag-mutable) |
+| phanpy, radicale, goatcounter, opencode | Downloads or ADDs without checksums |
+| caddy-distroless-base | xcaddy plugins built without @version pins |
+| gotosocial, vaultwarden, cinny | ${VERSION}-tagged upstream stages (mutable tags) |
+| Various | pip installs without hash pins |
+| Root forticertinetes.sh | Known stale duplicate of the image support script; kept pending an owner decision (do not delete) |
 
 ## Containers Repo Wind-Down
 

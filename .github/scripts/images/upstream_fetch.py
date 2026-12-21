@@ -20,7 +20,10 @@ import urllib.parse
 import urllib.request
 
 # https://github.com/<owner>/<repo> only (optional .git suffix); matches the Renovate git-refs manager scope.
-REPO_URL_RE = re.compile(r"^https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
+# GitHub naming charset: alphanumerics, hyphens, underscores, dots; a segment cannot start or end with a
+# hyphen or a dot, so dot-only segments like "." or ".." are rejected.
+_GH_NAME = r"(?![.-])[A-Za-z0-9_.-]+?(?<![.-])"
+REPO_URL_RE = re.compile(rf"^https://github\.com/({_GH_NAME})/({_GH_NAME})(?:\.git)?/?$")
 COMMIT_RE = re.compile(r"^[a-f0-9]{40}$")
 SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 FETCH_URL = "https://raw.githubusercontent.com/{owner}/{repo}/{commit}/{path}"

@@ -66,6 +66,7 @@ jobs:
           APPS: ${{ inputs.appsToBuild }}
           CHANNELS: ${{ inputs.channelsToBuild }}
           FORCE: ${{ inputs.force }}
+          PUSH: ${{ inputs.pushImages }}
         shell: bash
         run: |
           set -euo pipefail
@@ -73,6 +74,7 @@ jobs:
           ARGS=(--apps "$APPS")
           if [[ -n "$CHANNELS" ]]; then ARGS+=(--channels "$CHANNELS"); fi
           if [[ "$FORCE" == "true" ]]; then ARGS+=(--force); fi
+          if [[ "$PUSH" == "true" ]]; then ARGS+=(--strict); fi # push runs must not silently drop images with unresolvable versions
           matrices=$(python3 .github/scripts/images/prepare.py "${ARGS[@]}")
           echo "matrices=${matrices}" >> "$GITHUB_OUTPUT"
           echo "$matrices"
@@ -91,10 +93,12 @@ jobs:
         image: ${{ fromJSON(needs.prepare.outputs.matrices).imagePlatforms }}
     steps:
       - name: Lowercase repository owner
+        env:
+          PLATFORM: ${{ matrix.image.platform }}
         shell: bash
         run: |
           echo "LOWERCASE_REPO_OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
-          echo "CURRENTPLATFORM=${{ matrix.image.platform }}" | sed -e 's|/|-|g' >> "$GITHUB_ENV"
+          echo "CURRENTPLATFORM=$(printf '%s' "$PLATFORM" | sed -e 's|/|-|g')" >> "$GITHUB_ENV"
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,15 +107,21 @@ jobs:
           fetch-depth: 1
 
       - name: Validate matrix input
+        env:
+          NAME: ${{ matrix.image.name }}
+          VERSION: ${{ matrix.image.version }}
+          CONTEXT: ${{ matrix.image.context }}
+          DOCKERFILE: ${{ matrix.image.dockerfile }}
+          PLATFORM: ${{ matrix.image.platform }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -z "${{ matrix.image.name }}" || "${{ matrix.image.name }}" == "null" ]]; then echo "matrix.image.name is empty" >&2; exit 1; fi
-          if [[ -z "${{ matrix.image.version }}" || "${{ matrix.image.version }}" == "null" ]]; then echo "matrix.image.version is empty" >&2; exit 1; fi
-          if [[ -z "${{ matrix.image.context }}" || "${{ matrix.image.context }}" == "null" ]]; then echo "matrix.image.context is empty" >&2; exit 1; fi
-          if [[ -z "${{ matrix.image.dockerfile }}" || "${{ matrix.image.dockerfile }}" == "null" ]]; then echo "matrix.image.dockerfile is empty" >&2; exit 1; fi
-          if [[ -z "${{ matrix.image.platform }}" || "${{ matrix.image.platform }}" == "null" ]]; then echo "matrix.image.platform is empty" >&2; exit 1; fi
-          echo "${{ matrix.image.name }}" | grep -E '^[a-zA-Z0-9_.-]+$' >/dev/null || { echo "Image Name is invalid" >&2; exit 1; }
+          if [[ -z "$NAME" || "$NAME" == "null" ]]; then echo "matrix.image.name is empty" >&2; exit 1; fi
+          if [[ -z "$VERSION" || "$VERSION" == "null" ]]; then echo "matrix.image.version is empty" >&2; exit 1; fi
+          if [[ -z "$CONTEXT" || "$CONTEXT" == "null" ]]; then echo "matrix.image.context is empty" >&2; exit 1; fi
+          if [[ -z "$DOCKERFILE" || "$DOCKERFILE" == "null" ]]; then echo "matrix.image.dockerfile is empty" >&2; exit 1; fi
+          if [[ -z "$PLATFORM" || "$PLATFORM" == "null" ]]; then echo "matrix.image.platform is empty" >&2; exit 1; fi
+          echo "$NAME" | grep -E '^[a-zA-Z0-9_.-]+$' >/dev/null || { echo "Image Name is invalid" >&2; exit 1; }
 
       - name: Guard bazel remote Dockerfile bases # bazel-lane assembly is out of scope until HLT-5; never build wrong content silently
         if: ${{ matrix.image.upstream != null && matrix.image.build_type == 'bazel' }}
@@ -177,15 +187,16 @@ jobs:
         id: outputs
         env:
           PUSH: ${{ inputs.pushImages }}
+          NAME: ${{ matrix.image.name }}
         shell: bash
         run: |
           if [[ "$PUSH" == "true" ]]; then
-            image_name="ghcr.io/${LOWERCASE_REPO_OWNER}/${{ matrix.image.name }}"
+            image_name="ghcr.io/${LOWERCASE_REPO_OWNER}/${NAME}"
             outputs="type=image,name=${image_name},push-by-digest=true,name-canonical=true,push=true"
             sbom="true" # attestations ride on the pushed artifact only
             provenance="mode=max"
           else
-            image_name="ghcr.io/${LOWERCASE_REPO_OWNER}/${{ matrix.image.name }}:zztesting"
+            image_name="ghcr.io/${LOWERCASE_REPO_OWNER}/${NAME}:zztesting"
             outputs="type=docker,name=${image_name},push=false"
             sbom="" # empty keeps the buildx command free of --attest flags; the docker exporter cannot carry attestations
             provenance=""
@@ -225,14 +236,16 @@ jobs:
 
       - name: Install goss # pinned goss CLI from GitHub releases, checksum verified, no third-party action
         if: ${{ matrix.image.tests_enabled }}
+        env:
+          TARGET_ARCH: ${{ matrix.image.target_arch }}
         shell: bash
         run: |
           set -euo pipefail
           GOSS_VERSION="0.4.10"
-          case "${{ matrix.image.target_arch }}" in
+          case "$TARGET_ARCH" in
             amd64) GOSS_ARCH="x86_64" ;;
             arm64) GOSS_ARCH="arm64" ;;
-            *) echo "unsupported goss arch: ${{ matrix.image.target_arch }}" >&2; exit 1 ;;
+            *) echo "unsupported goss arch: $TARGET_ARCH" >&2; exit 1 ;;
           esac
           BASE="https://github.com/goss-org/goss/releases/download/v${GOSS_VERSION}"
           curl -sfLO "${BASE}/goss_${GOSS_VERSION}_SHA256SUMS"
@@ -255,23 +268,29 @@ jobs:
           GOSS_FILES_STRATEGY: cp
           CONTAINER_LOG_OUTPUT: goss_container_log_output
           PUSH: ${{ inputs.pushImages }}
+          IMAGE_NAME: ${{ steps.outputs.outputs.image_name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          GOSS_ARGS: ${{ matrix.image.goss_args }} # repo-owned constant; word splitting is intentional
         shell: bash
         run: |
           set -euo pipefail
           if [[ "$PUSH" == "true" ]]; then
-            image_name="${{ steps.outputs.outputs.image_name }}@${{ steps.build.outputs.digest }}"
+            image_name="${IMAGE_NAME}@${DIGEST}"
           else
-            image_name="${{ steps.outputs.outputs.image_name }}"
+            image_name="${IMAGE_NAME}"
           fi
-          ./dgoss run "$image_name" ${{ matrix.image.goss_args }}
+          read -r -a GOSS_ARG_ARRAY <<< "$GOSS_ARGS" # array keeps the split explicit and shellcheck-clean
+          ./dgoss run "$image_name" "${GOSS_ARG_ARRAY[@]}"
 
       - name: Export digest
         if: ${{ inputs.pushImages }}
+        env:
+          NAME: ${{ matrix.image.name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
         shell: bash
         run: |
-          mkdir -p "/tmp/${{ matrix.image.name }}/digests"
-          digest="${{ steps.build.outputs.digest }}"
-          echo "${{ matrix.image.name }}" > "/tmp/${{ matrix.image.name }}/digests/${digest#sha256:}"
+          mkdir -p "/tmp/${NAME}/digests"
+          echo "${NAME}" > "/tmp/${NAME}/digests/${DIGEST#sha256:}"
 
       - name: Upload digest
         if: ${{ inputs.pushImages }}
@@ -302,13 +321,17 @@ jobs:
           fetch-depth: 1
 
       - name: Validate matrix input
+        env:
+          NAME: ${{ matrix.image.name }}
+          VERSION: ${{ matrix.image.version }}
+          TARGET: ${{ matrix.image.target }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -z "${{ matrix.image.name }}" || "${{ matrix.image.name }}" == "null" ]]; then echo "matrix.image.name is empty" >&2; exit 1; fi
-          if [[ -z "${{ matrix.image.version }}" || "${{ matrix.image.version }}" == "null" ]]; then echo "matrix.image.version is empty" >&2; exit 1; fi
-          if [[ -z "${{ matrix.image.target }}" || "${{ matrix.image.target }}" == "null" ]]; then echo "matrix.image.target is empty" >&2; exit 1; fi
-          echo "${{ matrix.image.name }}" | grep -E '^[a-zA-Z0-9_.-]+$' >/dev/null || { echo "Image Name is invalid" >&2; exit 1; }
+          if [[ -z "$NAME" || "$NAME" == "null" ]]; then echo "matrix.image.name is empty" >&2; exit 1; fi
+          if [[ -z "$VERSION" || "$VERSION" == "null" ]]; then echo "matrix.image.version is empty" >&2; exit 1; fi
+          if [[ -z "$TARGET" || "$TARGET" == "null" ]]; then echo "matrix.image.target is empty" >&2; exit 1; fi
+          echo "$NAME" | grep -E '^[a-zA-Z0-9_.-]+$' >/dev/null || { echo "Image Name is invalid" >&2; exit 1; }
 
       - name: Check artifact version pin freshness # fail-closed when the resolved version has no pinned artifact in MODULE.bazel
         env:
@@ -397,18 +420,21 @@ jobs:
 
       - name: Ensure all platforms were built
         if: ${{ matrix.image.build_type != 'bazel' }}
+        env:
+          NAME: ${{ matrix.image.name }}
+          PLATFORMS_JSON: ${{ toJSON(matrix.image.platforms) }}
         shell: bash
         run: |
           set -euo pipefail
           EXPECTED_COUNT=$(cat << EOF | jq ". | length"
-          ${{ toJSON(matrix.image.platforms) }}
+          $PLATFORMS_JSON
           EOF
           )
-          ACTUAL_COUNT=$(find /tmp/${{ matrix.image.name }}/digests -maxdepth 1 -type f | wc -l)
+          ACTUAL_COUNT=$(find "/tmp/${NAME}/digests" -maxdepth 1 -type f | wc -l)
           if [[ "$EXPECTED_COUNT" != "$ACTUAL_COUNT" ]]; then
             echo "Expected $EXPECTED_COUNT platforms, but only found $ACTUAL_COUNT"
-            echo "Expected: ${{ toJSON(matrix.image.platforms) }}"
-            echo "Actual: $(cat /tmp/${{ matrix.image.name }}/digests/*)"
+            echo "Expected: $PLATFORMS_JSON"
+            echo "Actual: $(cat "/tmp/${NAME}/digests"/*)"
             exit 1
           fi
 
@@ -427,6 +453,7 @@ jobs:
         if: ${{ matrix.image.build_type != 'bazel' }}
         working-directory: /tmp/${{ matrix.image.name }}/digests
         env:
+          NAME: ${{ matrix.image.name }}
           TAGS: ${{ toJSON(matrix.image.tags) }}
         shell: bash
         run: |
@@ -434,33 +461,42 @@ jobs:
           # arrays keep the tag and digest arguments quoted; word splitting is not used
           TAG_ARGS=()
           while IFS= read -r tag; do
-            TAG_ARGS+=(-t "ghcr.io/${LOWERCASE_REPO_OWNER}/${{ matrix.image.name }}:${tag}")
+            TAG_ARGS+=(-t "ghcr.io/${LOWERCASE_REPO_OWNER}/${NAME}:${tag}")
           done < <(jq -r '.[]' <<< "$TAGS")
           DIGEST_REFS=()
           for digest_file in *; do
-            DIGEST_REFS+=("ghcr.io/${LOWERCASE_REPO_OWNER}/${{ matrix.image.name }}@sha256:$(basename "$digest_file")")
+            DIGEST_REFS+=("ghcr.io/${LOWERCASE_REPO_OWNER}/${NAME}@sha256:$(basename "$digest_file")")
           done
           docker buildx imagetools create "${TAG_ARGS[@]}" "${DIGEST_REFS[@]}"
 
       - name: Inspect image
         id: inspect
+        env:
+          NAME: ${{ matrix.image.name }}
+          TAG: ${{ matrix.image.tags[0] }}
         shell: bash
-        run: docker buildx imagetools inspect "ghcr.io/${LOWERCASE_REPO_OWNER}/${{ matrix.image.name }}:${{ matrix.image.tags[0] }}"
+        run: docker buildx imagetools inspect "ghcr.io/${LOWERCASE_REPO_OWNER}/${NAME}:${TAG}"
 
       - name: Build successful
         id: build-success
         if: ${{ always() && steps.inspect.outcome == 'success' && (matrix.image.build_type == 'bazel' || steps.merge.outcome == 'success') }} # bazel images succeed on the pushed-tag inspect alone
+        env:
+          NAME: ${{ matrix.image.name }}
+          TAG: ${{ matrix.image.tags[0] }}
         shell: bash
         run: |
-          echo "message=🎉 ${{ matrix.image.name }} (${{ matrix.image.tags[0] }})" >> "$GITHUB_OUTPUT"
+          echo "message=🎉 ${NAME} (${TAG})" >> "$GITHUB_OUTPUT"
           echo "color=0x00FF00" >> "$GITHUB_OUTPUT"
 
       - name: Build failed
         id: build-failed
         if: ${{ always() && (steps.merge.outcome == 'failure' || steps.inspect.outcome == 'failure') }}
+        env:
+          NAME: ${{ matrix.image.name }}
+          TAG: ${{ matrix.image.tags[0] }}
         shell: bash
         run: |
-          echo "message=💥 ${{ matrix.image.name }} (${{ matrix.image.tags[0] }})" >> "$GITHUB_OUTPUT"
+          echo "message=💥 ${NAME} (${TAG})" >> "$GITHUB_OUTPUT"
           echo "color=0xFF0000" >> "$GITHUB_OUTPUT"
 
       - name: Send Discord webhook # one self-implemented curl POST; no-op when the secret is missing
@@ -477,9 +513,10 @@ jobs:
             exit 0
           fi
           COLOR_DEC=$((COLOR))
-          curl -sf -H 'Content-Type: application/json' \
-            -d "$(jq -nc --arg title "$MESSAGE" --argjson color "$COLOR_DEC" '{username: "GitHub Actions", embeds: [{title: $title, color: $color}]}')" \
-            "$DISCORD_WEBHOOK"
+          PAYLOAD=$(jq -nc --arg title "$MESSAGE" --argjson color "$COLOR_DEC" '{username: "GitHub Actions", embeds: [{title: $title, color: $color}]}')
+          # curl -K - keeps the webhook URL and payload out of argv
+          jq -rn --arg url "$DISCORD_WEBHOOK" --arg data "$PAYLOAD" \
+            '["url = " + ($url | @json), "header = \"Content-Type: application/json\"", "data = " + ($data | @json)] | join("\n")' | curl -sf -K -
 
   status:
     name: Status gate

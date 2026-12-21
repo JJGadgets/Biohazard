@@ -43,6 +43,7 @@ APP_RE = re.compile(r"^[a-z0-9_-]+$")
 CHANNEL_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
 COMMIT_RE = re.compile(r"^[a-f0-9]{40}$")
 SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
+VERSION_RE = re.compile(r"^[A-Za-z0-9._+~-]+$") # version literal charset; newlines and shell metacharacters are rejected
 PLATFORMS = {"linux/amd64", "linux/arm64"}
 BUILD_TYPES = {"dockerfile", "bazel"}
 TEST_TYPES = {"cli", "web"}
@@ -131,9 +132,10 @@ def validate_build(build, image_dir, rel, errors):
     # Raw-text duplicate guard: PyYAML resolves duplicate mapping keys last-wins before any check.
     with open(os.path.join(image_dir, "image.yaml"), "r", encoding="utf-8") as handle:
         raw_text = handle.read()
-    sha_count = len(re.findall(r"(?m)^[ \t]*dockerfileSha256:", raw_text))
-    if sha_count > 1:
-        err(errors, rel, f"dockerfileSha256 appears {sha_count} times; duplicate keys resolve last-wins in PyYAML")
+    for field in ("dockerfileSha256", "commit", "repository"):
+        field_count = len(re.findall(rf"(?m)^[ \t]*{field}:", raw_text))
+        if field_count > 1:
+            err(errors, rel, f"{field} appears {field_count} times; duplicate keys resolve last-wins in PyYAML")
     repository = upstream.get("repository")
     if not isinstance(repository, str) or not repository.startswith("https://"):
         err(errors, rel, "build.upstream.repository must be an https:// URL")
@@ -171,6 +173,8 @@ def validate_version(version, image_dir, rel, errors):
     elif pinned is not None:
         if not isinstance(pinned, str) or not pinned:
             err(errors, rel, "version.pinned must be a non-empty string")
+        elif not VERSION_RE.match(pinned):
+            err(errors, rel, f"version.pinned contains invalid characters: {pinned!r}")
     elif script is not None:
         if not isinstance(script, str) or not script:
             err(errors, rel, "version.script must be a non-empty path")
