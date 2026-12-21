@@ -209,7 +209,6 @@ jobs:
         run: |
           set -euo pipefail
           docker buildx build \
-            --context "$CONTEXT" \
             --file "$DOCKERFILE" \
             --platform "$PLATFORM" \
             --build-arg "VERSION=$VERSION" \
@@ -226,7 +225,8 @@ jobs:
             --cache-from type=gha \
             --cache-to type=gha,mode=max \
             --output "$OUTPUTS" \
-            --provenance=false
+            --provenance=false \
+            "$CONTEXT"
 
       - name: Install goss # pinned goss CLI from GitHub releases, checksum verified, no third-party action
         if: ${{ matrix.image.tests_enabled }}
