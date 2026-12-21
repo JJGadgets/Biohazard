@@ -4,7 +4,7 @@ version: "3"
 
 vars:
   # K8S_IR_SHA pins the k8s-ir submodule; lib.sh asserts the checkout matches.
-  K8S_IR_SHA: "90e898c51af012d6fd87b6791bc58edf959debe0" # k8s-ir commit; the repo has no releases
+  K8S_IR_SHA: "2af02961782799163252ca3af11028be8e63850c" # Upstream tag v0.2.0 (2026-12-20).
   # K8S_IR_WORK is the gitignored scratch dir for builds, catalog, logs and dumps.
   K8S_IR_WORK: "{{.ROOT_DIR}}/.local/k8s-ir-work"
 
@@ -61,9 +61,9 @@ tasks:
       - |- # update the harness default pin
         perl -pi -e 's/K8S_IR_SHA:-[0-9a-f]{40}/K8S_IR_SHA:-{{.SHA}}/' tests/integration/lib.sh
       - |- # update this file's pin constant
-        perl -pi -e 's/(K8S_IR_SHA: ")[0-9a-f]{40}/$1{{.SHA}}/' .taskfiles/integration/Taskfile.dist.yaml
+        perl -pi -e 's/(K8S_IR_SHA: ")[0-9a-f]{40}/${1}{{.SHA}}/' .taskfiles/integration/Taskfile.dist.yaml
       - |- # update the workflow env pin
-        perl -pi -e 's/(K8S_IR_SHA: )[0-9a-f]{40}/$1{{.SHA}}/' .github/workflows/integration.yaml
+        perl -pi -e 's/(K8S_IR_SHA: )[0-9a-f]{40}/${1}{{.SHA}}/' .github/workflows/integration.yaml
       - git submodule status tests/integration/k8s-ir # confirm the checkout
       - 'echo "Review the diff, run task integration:build and task integration:test, then commit manually."' # no push
 

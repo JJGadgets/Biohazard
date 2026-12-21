@@ -8,7 +8,7 @@ SUBMODULE_DIR="$HARNESS_DIR/k8s-ir" # pinned k8s-ir checkout
 PROFILE_DIR="$REPO_ROOT/kube/clusters/integration" # disposable integration profile
 K8S_IR_REPO_URL="https://github.com/whazor/k8s-ir" # upstream clone source
 # Default pin; the Taskfile and workflow pass K8S_IR_SHA and must match this value.
-K8S_IR_PIN="${K8S_IR_SHA:-90e898c51af012d6fd87b6791bc58edf959debe0}" # k8s-ir commit; the repo has no releases
+K8S_IR_PIN="${K8S_IR_SHA:-2af02961782799163252ca3af11028be8e63850c}" # Upstream tag v0.2.0 (2026-12-20).
 WORK_DIR="${K8S_IR_WORK:-$REPO_ROOT/.local/k8s-ir-work}" # scratch dir; gitignored
 if [[ "$WORK_DIR" != /* ]]; then WORK_DIR="$PWD/$WORK_DIR"; fi # oci:prepare requires absolute paths
 LOG_DIR="$WORK_DIR/logs" # server and controller logs
@@ -129,6 +129,7 @@ server_start() {
     sudo -n true >/dev/null 2>&1 || die "K8S_IR_SUDO=1 but passwordless sudo is unavailable" # fail with guidance
     SERVER_SUDO=1
     rm -f "$SERVER_PIDFILE" # start from a clean pidfile
+    if [[ -d "$CATALOG_DIR" ]]; then sudo -n chown -R root "$CATALOG_DIR"; fi # The root server needs a root-owned catalog.
     # The wrapper writes the server pid (exec keeps it) to the pidfile, then execs.
     # shellcheck disable=SC2024 # the redirect runs in the invoking shell on purpose, so logs stay user-owned
     sudo -n bash -c 'echo "$$" > "$1"; shift; exec env "$@"' k8s-ir-sudo "$SERVER_PIDFILE" "${env_args[@]}" "$SERVER_BIN" >"$log_file" 2>&1 &

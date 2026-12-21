@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60 # measured cold build was ~75s to the prepare step; keep generous (ADR-0007)
     env:
-      K8S_IR_SHA: 90e898c51af012d6fd87b6791bc58edf959debe0 # pinned k8s-ir commit; lib.sh cross-checks it
+      K8S_IR_SHA: 2af02961782799163252ca3af11028be8e63850c # Upstream tag v0.2.0 (2026-12-20); lib.sh cross-checks it.
       NIXPKGS_REV: ac62194c3917d5f474c1a844b6fd6da2db95077d # pinned 2026-01-02; the nixos-25.05 channel revision at pin time; manual bump like K8S_IR_SHA
     steps:
       - name: Checkout
