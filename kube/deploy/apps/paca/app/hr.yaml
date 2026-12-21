@@ -27,6 +27,7 @@ spec:
             authentik.home.arpa/oidc: allow # egress to authentik for SSO
             egress.home.arpa/github: allow # egress for plugin fetch and git webhooks
             ingress.home.arpa/envoy-internal: allow # the envoy-internal HTTPRoute reaches the api through this label
+            ingress.home.arpa/envoy-external: allow # the envoy-internal HTTPRoute reaches the api through this label
           securityContext: # rootless api; uid 100/gid 101 verified from the image /etc/passwd (app:x:100:101); fsGroupChangePolicy Always does the plugin-dir chowns
             runAsNonRoot: true
             runAsUser: 100
