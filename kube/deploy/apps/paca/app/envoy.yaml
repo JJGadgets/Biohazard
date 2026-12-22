@@ -1,0 +1,20 @@
+---
+# yaml-language-server: $schema=https://crds.jank.ing/gateway.envoyproxy.io/backendtrafficpolicy_v1alpha1.json
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: &app paca-agent-runner
+  namespace: paca
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: *app
+  compression:
+    - type: Brotli
+    - type: Gzip
+    - type: Zstd
+  tcpKeepalive: {}
+  timeout:
+    http:
+      requestTimeout: "0s"
