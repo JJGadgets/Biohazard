@@ -31,7 +31,6 @@ spec:
     - &https
       name: external
       protocol: HTTPS
-      # hostname: "*.${DNS_SHORT:=internal}"
       port: 443
       allowedRoutes:
         namespaces:
@@ -42,11 +41,6 @@ spec:
             name: short-domain-tls
           - kind: Secret
             name: long-domain-tls
-    - <<: *https
-      name: public
-      hostname: "*.jjgadgets.tech"
-      tls:
-        certificateRefs:
           - kind: Secret
             name: jjgadgets-tech-tls
 ---
@@ -87,6 +81,7 @@ spec:
     onInvalidMessage: TerminateStream
   tls:
     alpnProtocols:
+      - http/1.1
       - h2
     minVersion: "1.3"
     maxVersion: "1.3"
@@ -143,84 +138,6 @@ spec:
           value: "require-corp"
         - name: X-Frame-Options
           value: "SAMEORIGIN"
----
-# yaml-language-server: $schema=https://kube-schemas.pages.dev/gateway.envoyproxy.io/clienttrafficpolicy_v1alpha1.json
-apiVersion: gateway.envoyproxy.io/v1alpha1
-kind: ClientTrafficPolicy
-metadata:
-  name: envoy-public
-  namespace: ingress
-spec:
-  targetRefs:
-    - group: gateway.networking.k8s.io
-      kind: Gateway
-      name: envoy-external
-      sectionName: public
-  clientIPDetection:
-    xForwardedFor:
-      # numTrustedHops: 1
-      trustedCIDRs: ["${IP_POD_CIDR_INGRESS_V4:=127.0.0.1/32}"]
-    # customHeader:
-    #   name: CF-Connecting-IP
-    #   failClosed: false
-  http2:
-    onInvalidMessage: TerminateStream
-    maxConcurrentStreams: 64
-  tls: # NOTE: DO NOT add `tls.session` as that enables TLS session resumption which enables replay attacks.
-    alpnProtocols:
-      - http/1.1
-      - h2
-    minVersion: "1.3"
-    maxVersion: "1.3"
-    # ciphers:
-    #   - ECDHE-ECDSA-AES128-GCM-SHA256
-    #   - ECDHE-ECDSA-AES256-GCM-SHA384
-    #   - ECDHE-ECDSA-CHACHA20-POLY1305
-    ecdhCurves:
-      - MLKEM1024
-      - X25519MLKEM768
-    signatureAlgorithms:
-      - ecdsa_secp384r1_sha384
-      - ecdsa_secp521r1_sha512
-    # clientValidation: # TODO: uncomment once CAs have been added, v1.9.3 enforces requirement to reference CAs
-    #   optional: true
-  connection:
-    bufferLimit: 100Ki
-    socketBufferLimit: 1Mi
-  tcpKeepalive:
-    interval: 10s
-    idleTime: 10s
-  timeout:
-    http:
-      requestReceivedTimeout: 3600s
-  headers:
-    enableEnvoyHeaders: false
-    disableRateLimitHeaders: true
-    requestID: Disable
-    lateResponseHeaders:
-      remove: ["Server", "X-Powered-By", "X-AspNet-Version", "X-AspNetMvc-Version"]
-      set:
-        - name: Strict-Transport-Security
-          value: max-age=31622400; includeSubDomains; preload
-        - name: X-Frame-Options
-          value: "SAMEORIGIN"
-        - name: X-Content-Type-Options
-          value: "nosniff"
-        - name: X-XSS-Protection
-          value: "1; mode=block"
-        - name: X-DNS-Prefetch-Control
-          value: "off"
-        - name: Permissions-Policy
-          value: "interest-cohort=()"
-      addIfAbsent:
-        - name: Referrer-Policy
-          value: "strict-origin-when-cross-origin"
-        - name: Cross-Origin-Opener-Policy
-          value: "same-origin"
-        - name: Cross-Origin-Resource-Policy
-          value: "same-site"
-        - name: Cross-Origin-Embedder-Policy
-          value: "require-corp"
 ---
 # yaml-language-server: $schema=https://kubernetes-schemas.pages.dev/gateway.envoyproxy.io/backendtrafficpolicy_v1alpha1.json
 apiVersion: gateway.envoyproxy.io/v1alpha1
