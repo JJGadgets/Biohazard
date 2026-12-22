@@ -115,13 +115,13 @@ spec:
             io.kubernetes.pod.namespace: llmkube
             inference.llmkube.dev/runtime: generic
           matchExpressions:
-            - key: ai.internal/kokoro
+            - key: ai.internal/voice
               operator: NotIn
               values: ["true"]
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: llmkube
-            ai.internal/kokoro: "true"
+            ai.internal/voice: "true"
       toPorts:
         - ports:
             - port: "8080"
@@ -203,7 +203,7 @@ spec:
           - llamacpp
           - generic
           - vllm
-      - key: ai.internal/kokoro
+      - key: ai.internal/voice
         operator: NotIn
         values: ["true"]
   ingress:
@@ -245,19 +245,24 @@ spec:
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
-  name: llmkube-kokoro
+  name: llmkube-voice # Dedicated policy for the merged voice service.
   namespace: llmkube
 spec:
   endpointSelector:
     matchLabels:
-      ai.internal/kokoro: "true"
+      ai.internal/voice: "true" # Selects the voice pod.
   ingress:
-    - fromEndpoints:
+    - fromEndpoints: # The router and opted-in callers reach TTS and ASR on port 8080.
         - matchLabels:
             io.kubernetes.pod.namespace: llmkube
             inference.llmkube.dev/model-router: llmkube-router
+        - matchLabels:
+            ai.internal/llmkube: "allow" # ASR clients opt in with this label.
+          matchExpressions:
+            - key: io.kubernetes.pod.namespace
+              operator: Exists
       toPorts:
         - ports:
             - port: "8080"
               protocol: TCP
-  egress: []
+  egress: [] # Deny all egress; the models are pre-staged.

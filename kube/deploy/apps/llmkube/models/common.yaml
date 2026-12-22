@@ -227,8 +227,9 @@ spec:
   backends:
     - name: kokoro
       displayName: kokoro
+      backendModelID: kokoro-82m # Keeps the outbound model id stable for TTS clients.
       inferenceServiceRef:
-        name: kokoro-82m
+        name: voice # The merged TTS+ASR sherpa-onnx service.
     - name: qwen4-35b-a3b-radiance
       displayName: qwen4-35b-a3b
       inferenceServiceRef:
@@ -281,15 +282,7 @@ spec:
     #   displayName: lightonocr-3-4b
     #   inferenceServiceRef:
     #     name: lightonocr-3-4b
-    # The router cannot proxy ASR traffic. It reads every request body as JSON,
-    # so multipart /v1/audio/transcriptions fails with HTTP 400, and it has no
-    # WebSocket handling for /v1/realtime. Serve qwen3-asr-1.7b direct via
-    # ClusterIP (models/qwen3-asr.yaml). Uncomment when upstream adds
-    # multipart/WS passthrough. The name has no dots; the CRD forbids them.
-    # - name: qwen3-asr-1-7b
-    #   displayName: qwen3-asr-1.7b
-    #   inferenceServiceRef:
-    #     name: qwen3-asr-1.7b
+    # No ASR backend: the router cannot proxy multipart or WebSocket traffic; ASR is served by voice via its ClusterIP (models/voice.yaml); backend names cannot contain dots.
     # - name: qwen3-embedding-0-6b
     #   displayName: qwen3-embedding-0.6b
     #   inferenceServiceRef:
@@ -424,16 +417,7 @@ spec:
     #     backends:
     #       - lightonocr-3-4b
     #     poolActivation: Wait
-    # Same router limits as the commented qwen3-asr-1-7b backend above.
-    # Uncomment it together with that backend.
-    # - name: qwen3-asr-1-7b
-    #   match:
-    #     models:
-    #       - qwen3-asr-1.7b
-    #   route:
-    #     backends:
-    #       - qwen3-asr-1-7b
-    #     poolActivation: Wait
+    # No ASR rule: the router cannot proxy multipart /v1/audio/transcriptions; ASR is served by voice via its ClusterIP (models/voice.yaml).
     - name: qwen3-embedding-0-6b-pool
       match:
         models:
