@@ -9,11 +9,25 @@ spec:
   endpointSelector: {}
   ingress: # grants one new ingress path only; egress stays untouched; kube-dns egress comes from the clusterwide default CCNP
     - fromEndpoints:
-        - matchLabels: # caldav MCPServer StatefulSet pods are the only permitted source
+        - matchLabels: # caldav-mcp workload pods identified by ServiceAccount
+            io.cilium.k8s.policy.serviceaccount: caldav-mcp
             io.kubernetes.pod.namespace: mcp
-            app: caldav
-            toolhive: "true"
       toPorts:
         - ports:
             - port: "8080" # pod target port; Radicale Service maps 80 -> 8080
               protocol: TCP
+          rules:
+            http:
+              - headerMatches: # force X-Remote-User (all dash/underscore variants) to CALDAV_USERNAME; http_x_remote_user + owner_only isolate caldav-mcp
+                  - name: x-remote-user
+                    value: &caldav-user "${CALDAV_USERNAME}"
+                    mismatch: REPLACE
+                  - name: x-remote_user
+                    value: *caldav-user
+                    mismatch: REPLACE
+                  - name: x_remote-user
+                    value: *caldav-user
+                    mismatch: REPLACE
+                  - name: x_remote_user
+                    value: *caldav-user
+                    mismatch: REPLACE
