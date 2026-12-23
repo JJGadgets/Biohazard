@@ -38,7 +38,7 @@ spec:
             args: # image CMD is empty; the gateway runs as the s6 main program
               - gateway
               - run
-            env: &env
+            env:
               TZ: "${CONFIG_TZ}"
               HERMES_HOME: /opt/data
               API_SERVER_ENABLED: "true"
@@ -53,10 +53,10 @@ spec:
               PATH: "/opt/hermes/bin:/opt/hermes/.venv/bin:/opt/data/.local/bin:/opt/data/.local/share/mise/shims:/opt/data/go/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
               GOPATH: /opt/data/go
               GRADLE_USER_HOME: /opt/data/.gradle
-            envFrom: &envFrom
+            envFrom:
               - secretRef:
                   name: hermes-secrets
-            securityContext: &sc
+            securityContext:
               readOnlyRootFilesystem: true
               allowPrivilegeEscalation: false
               capabilities:
