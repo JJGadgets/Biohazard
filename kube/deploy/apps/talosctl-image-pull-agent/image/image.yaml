@@ -1,0 +1,18 @@
+---
+# Webhook agent that pulls container images on a Talos node.
+app: talosctl-image-pull-agent
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+version:
+  # renovate: datasource=github-releases depName=siderolabs/talos
+  pinned: "1.14.8"
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

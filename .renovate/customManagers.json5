@@ -28,6 +28,17 @@
       "versioningTemplate": "helm",
       "depNameTemplate": "app-template",
       "registryUrlTemplate": "https://bjw-s-labs.github.io/helm-charts"
+    },
+    {
+      "description": ["Remote Dockerfile upstream commit pins (git-refs)"],
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)images?(/[^/]+)?/image\\.yaml$/"], // kube/**/image[/name]/ + images/<name>/ image.yaml
+      "matchStrings": [ // requires the documented repository/ref/commit line order (docs/images.md)
+        "(?m)^[ \\t]*upstream:[ \\t]*(?:#[^\\n]*)?\\n[ \\t]*repository:[ \\t]*https://github\\.com/(?<depName>[\\w.-]+(?:/[\\w.-]+)+)[ \\t]*(?:#[^\\n]*)?\\n[ \\t]*ref:[ \\t]*(?<ref>[\\w./+-]+)[ \\t]*(?:#[^\\n]*)?\\n[ \\t]*commit:[ \\t]*(?<currentDigest>[a-f0-9]{40})\\b"
+      ],
+      "currentValueTemplate": "{{{ref}}}", // git-refs resolves this ref; Renovate writes the new commit into currentDigest.
+      "packageNameTemplate": "https://github.com/{{{depName}}}",
+      "datasourceTemplate": "git-refs"
     }
   ]
 }

@@ -1,0 +1,83 @@
+# yt-dlp bazel lane pilot (ADR-0009 decision 3): hermetic multi-arch image from pinned artifacts.
+
+load("@rules_oci//oci:defs.bzl", "oci_image", "oci_image_index", "oci_load", "oci_push")
+load("@tar.bzl", "tar")
+load("@aspect_bazel_lib//lib:copy_file.bzl", "copy_file")
+
+# Stage the pinned artifacts into this package; mtree content paths are main-repo paths.
+copy_file(
+    name = "yt-dlp_bin_amd64",
+    src = "@yt_dlp_linux_amd64//file",
+    out = "yt-dlp.amd64",
+)
+
+copy_file(
+    name = "yt-dlp_bin_arm64",
+    src = "@yt_dlp_linux_arm64//file",
+    out = "yt-dlp.arm64",
+)
+
+# Layer layout matches the Dockerfile: /yt-dlp and /apprise at 0555, owned by 1000:1000.
+tar(
+    name = "yt-dlp_layer_amd64",
+    srcs = [":yt-dlp_bin_amd64", "apprise"],
+    # $(location) expands the staged binary to its config-specific execroot path.
+    mtree = [
+        "yt-dlp uid=1000 gid=1000 time=0 mode=0555 type=file content=$(location :yt-dlp_bin_amd64)",
+        "apprise uid=1000 gid=1000 time=0 mode=0555 type=file content=images/yt-dlp/apprise",
+    ],
+)
+
+tar(
+    name = "yt-dlp_layer_arm64",
+    srcs = [":yt-dlp_bin_arm64", "apprise"],
+    mtree = [
+        "yt-dlp uid=1000 gid=1000 time=0 mode=0555 type=file content=$(location :yt-dlp_bin_arm64)",
+        "apprise uid=1000 gid=1000 time=0 mode=0555 type=file content=images/yt-dlp/apprise",
+    ],
+)
+
+# One image per platform; the base carries the glibc loader, libz, and a 1777 /tmp the binary needs.
+oci_image(
+    name = "image_linux_amd64",
+    base = "@distroless_base_linux_amd64", # debian12 distroless lacks libz; base-debian13 has it
+    entrypoint = ["/yt-dlp"],
+    labels = {"org.opencontainers.image.source": "https://github.com/yt-dlp/yt-dlp"},
+    tars = [":yt-dlp_layer_amd64"],
+    user = "1000:1000",
+    workdir = "/",
+)
+
+oci_image(
+    name = "image_linux_arm64",
+    base = "@distroless_base_linux_arm64_v8", # debian12 distroless lacks libz; base-debian13 has it
+    entrypoint = ["/yt-dlp"],
+    labels = {"org.opencontainers.image.source": "https://github.com/yt-dlp/yt-dlp"},
+    tars = [":yt-dlp_layer_arm64"],
+    user = "1000:1000",
+    workdir = "/",
+)
+
+# Multi-arch index in one invocation; the release lane pushes it with oci_push.
+oci_image_index(
+    name = "yt-dlp",
+    images = [
+        ":image_linux_amd64",
+        ":image_linux_arm64",
+    ],
+)
+
+# Release lane pushes by digest, then applies tags via --tag; published names never change (ADR-0009).
+oci_push(
+    name = "push",
+    image = ":yt-dlp",
+    repository = "ghcr.io/jjgadgets/yt-dlp",
+)
+
+# Local docker-load check; needs a docker daemon (runtime proof is pending docker availability).
+oci_load(
+    name = "load",
+    format = "oci", # the docker format rejects multi-arch indexes
+    image = ":yt-dlp",
+    repo_tags = ["yt-dlp:local"],
+)

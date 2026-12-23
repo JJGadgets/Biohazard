@@ -1,0 +1,18 @@
+---
+# Kubernetes CRD schema extractor tools image for the k8s-schemas app.
+app: k8s-crd-extractor
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+    - linux/arm64
+version:
+  script: ci/latest.sh # date-based version (YYYY.MM.DD)
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

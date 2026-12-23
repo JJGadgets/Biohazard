@@ -1,0 +1,8 @@
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -3,3 +3,4 @@
+ FROM fixture/base:1.0.0
+ LABEL org.opencontainers.image.source="https://github.com/fixture-owner/fixture-repo"
+-RUN echo upstream-marker
++# Patched by 01_demo.patch: local customization marker (ADR-0010 patch conventions).
++RUN echo patched-marker

@@ -1,0 +1,103 @@
+---
+name: "Images Release"
+
+# Release changed images on merge to main, or a chosen set on dispatch (ADR-0009).
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "kube/**/image/**"
+      - "images/**"
+      - ".github/scripts/images/**"
+      - ".github/workflows/images-*"
+      - "MODULE.bazel" # bazel deps and pinned artifacts (bumps must rebuild)
+      - "MODULE.bazel.lock" # lockfile drift rebuilds too
+      - ".bazelversion" # bazel version pin
+  workflow_dispatch:
+    inputs:
+      appsToBuild:
+        description: Comma-separated image app names, or empty for all
+        required: false
+        type: string
+        default: ""
+      force:
+        description: Force rebuild even if the version is already published
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-release # serialize releases, matching the containers repo semantics
+  cancel-in-progress: false
+
+jobs:
+  changed:
+    name: Detect changed images
+    runs-on: ubuntu-24.04
+    outputs:
+      apps: ${{ steps.vars.outputs.apps }}
+      force: ${{ steps.vars.outputs.force }}
+      any: ${{ steps.vars.outputs.any }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # full clone: multi-commit pushes can start before HEAD^
+
+      - name: Resolve build set
+        id: vars
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          APPS: ${{ inputs.appsToBuild }}
+          FORCE: ${{ inputs.force }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            {
+              echo "apps=$APPS"
+              echo "force=$FORCE"
+              echo "any=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
+            {
+              echo "apps=all" # a new branch has no base commit, build everything
+              echo "force=true"
+              echo "any=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          OUT=$(python3 .github/scripts/images/changed_images.py "$BEFORE_SHA" "$HEAD_SHA")
+          if [[ "$(jq -r '.all' <<< "$OUT")" == "true" ]]; then
+            echo "apps=all" >> "$GITHUB_OUTPUT"
+          else
+            echo "apps=$(jq -r '.images | join(",")' <<< "$OUT")" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "$(jq -r '.all' <<< "$OUT")" == "true" || "$(jq -r '.images | length' <<< "$OUT")" -gt 0 ]]; then
+            echo "any=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "any=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "force=true" >> "$GITHUB_OUTPUT" # image-dir edits must rebuild even at a published version
+
+  release:
+    name: Release images
+    needs: changed
+    if: ${{ needs.changed.outputs.any == 'true' }}
+    permissions:
+      contents: read
+      packages: write # the reusable build job needs package write for ghcr push
+    uses: ./.github/workflows/images-build.yaml
+    with:
+      appsToBuild: ${{ needs.changed.outputs.apps }}
+      force: ${{ fromJSON(needs.changed.outputs.force) }}
+      pushImages: true
+      sendNotifications: true

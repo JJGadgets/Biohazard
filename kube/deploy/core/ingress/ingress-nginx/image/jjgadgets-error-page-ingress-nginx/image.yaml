@@ -1,0 +1,17 @@
+---
+# Custom error page served by the shared caddy-distroless-base image.
+app: jjgadgets-error-page-ingress-nginx
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+version:
+  script: ci/latest.sh # fixed version string set by hand
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

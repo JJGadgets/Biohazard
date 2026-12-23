@@ -1,0 +1,39 @@
+---
+name: "Images Scheduled"
+
+# Daily rolling rebuilds; skip-if-published in prepare.py makes this cheap.
+on:
+  schedule:
+    - cron: "30 4 * * *" # 04:30 UTC daily, an off-peak hour
+  workflow_dispatch:
+    inputs:
+      appsToBuild:
+        description: Comma-separated image app names, or empty for all
+        required: false
+        type: string
+        default: ""
+      force:
+        description: Force rebuild even if the version is already published
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-release # serialize with images-release.yaml, matching the containers repo semantics
+  cancel-in-progress: false
+
+jobs:
+  rolling:
+    name: Rolling image rebuilds
+    permissions:
+      contents: read
+      packages: write # the reusable build job needs package write for ghcr push
+    uses: ./.github/workflows/images-build.yaml
+    with:
+      appsToBuild: ${{ inputs.appsToBuild }}
+      force: ${{ inputs.force == true }}
+      pushImages: true
+      sendNotifications: true

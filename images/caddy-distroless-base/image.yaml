@@ -1,0 +1,19 @@
+---
+# Shared Caddy base image: distroless static, xcaddy modules, XDG dirs, no CMD.
+app: caddy-distroless-base
+base: true
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+    - linux/arm64
+version:
+  # renovate: datasource=github-releases depName=caddyserver/caddy
+  pinned: "2.11.9"
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

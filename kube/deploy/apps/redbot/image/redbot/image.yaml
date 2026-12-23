@@ -1,0 +1,18 @@
+---
+# Red Discord Bot base image with a custom entrypoint script.
+app: redbot
+base: true
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+version:
+  # renovate: datasource=github-releases depName=Cog-Creators/Red-DiscordBot
+  pinned: "3.5.26"
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

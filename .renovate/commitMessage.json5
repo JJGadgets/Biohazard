@@ -63,6 +63,15 @@
       "matchFileNames": [".mise.toml", "mise.toml"],
       "semanticCommitType": "{{#unless groupName}}chore{{/unless}}",
       "semanticCommitScope": "{{#unless groupName}}mise/{{#if (lookup (split depName ':') 1)}}{{ lookup (split depName ':') 1 }}{{else}}{{depName}}{{/if}}{{/unless}}"
+    },
+    {
+      "matchFileNames": ["/(^|/)images?(/[^/]+)?/(image\\.yaml|Dockerfile)$/"],
+      "semanticCommitScope": "images" // scope build-file commits to the images area whatever the datasource (ADR-0011)
+    },
+    {
+      "matchFileNames": ["/(^|/)images?(/[^/]+)?/(image\\.yaml|Dockerfile)$/"],
+      "matchUpdateTypes": ["major"],
+      "commitMessagePrefix": "feat(images)!:" // majors bypass the scope template via commitMessagePrefix (ADR-0011)
     }
   ]
 }

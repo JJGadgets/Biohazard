@@ -1,0 +1,19 @@
+---
+# Samba file server on Debian slim with catatonit init.
+app: samba-debian
+base: false
+build:
+  type: dockerfile
+  dockerfile: Dockerfile
+  context: .
+  platforms:
+    - linux/amd64
+    - linux/arm64
+version:
+  script: ci/latest.sh # upstream samba version from salsa.debian.org
+  pkgver: ci/pkgver.sh # Debian package version pins the apt install
+channels:
+  - name: stable
+    stable: true
+    tests:
+      enabled: false

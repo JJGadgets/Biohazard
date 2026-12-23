@@ -1,0 +1,134 @@
+---
+# Container image build system tasks (ADR-0009), see docs/images.md
+version: "3"
+
+vars:
+  PY:
+    sh: |
+      if [[ -x .venv/bin/python ]]; then echo .venv/bin/python; else echo python3; fi
+
+tasks:
+  validate:
+    desc: Validate every image.yaml build definition
+    cmds:
+      - "{{.PY}} .github/scripts/images/validate.py"
+
+  prepare:
+    desc: Print the build matrices JSON (APPS=a,b CHANNELS=c FORCE=true)
+    vars:
+      APPS: '{{.APPS | default "all"}}'
+      CHANNELS: '{{.CHANNELS | default ""}}'
+      FORCE: '{{.FORCE | default "false"}}'
+    cmds:
+      - |
+        set -euo pipefail
+        ARGS=(--apps "{{.APPS}}")
+        if [[ -n "{{.CHANNELS}}" ]]; then ARGS+=(--channels "{{.CHANNELS}}"); fi
+        if [[ "{{.FORCE}}" == "true" ]]; then ARGS+=(--force); fi
+        "{{.PY}}" .github/scripts/images/prepare.py "${ARGS[@]}"
+
+  changed:
+    desc: Map a git diff to changed images (BASE=ref HEAD=ref, default HEAD^..HEAD)
+    vars:
+      BASE: '{{.BASE | default "HEAD^"}}'
+      HEAD: '{{.HEAD | default "HEAD"}}'
+    cmds:
+      - "{{.PY}} .github/scripts/images/changed_images.py {{.BASE}} {{.HEAD}}"
+
+  sync-pins:
+    desc: Recompute dockerfileSha256 pins for all upstream images (CHECK=true reports drift only)
+    vars:
+      CHECK: '{{.CHECK | default "false"}}'
+    cmds:
+      - |
+        set -euo pipefail
+        ARGS=()
+        if [[ "{{.CHECK}}" == "true" ]]; then ARGS+=(--check); fi
+        "{{.PY}}" .github/scripts/images/sync_pins.py "${ARGS[@]}"
+
+  assemble:
+    desc: Verify remote Dockerfile assembly for every upstream image (ADR-0010)
+    cmds:
+      - "{{.PY}} .github/scripts/images/validate.py"
+      - |
+        set -uo pipefail
+        DIRS=$({{.PY}} - <<'PYEOF'
+        import os
+        import sys
+
+        import yaml
+
+        sys.path.insert(0, os.path.join(".github", "scripts", "images"))
+        import validate
+
+        for rel in validate.discover_images("."):
+            with open(rel, "r", encoding="utf-8") as handle:
+                meta = yaml.safe_load(handle) or {}
+            if isinstance(meta, dict) and isinstance(meta.get("build"), dict) and meta["build"].get("upstream"):
+                print(os.path.dirname(rel))
+        PYEOF
+        )
+        status=0
+        if [[ -n "$DIRS" ]]; then
+          while IFS= read -r dir; do
+            if ! "{{.PY}}" .github/scripts/images/assemble_remote.py --image-dir "$dir" --check; then
+              echo "assemble check failed: $dir" >&2
+              status=1
+            fi
+          done <<< "$DIRS"
+        else
+          echo "no upstream images found; nothing to assemble"
+        fi
+        exit "$status"
+
+  test:
+    desc: Run fixture-based self-checks for the image scripts
+    cmds:
+      - "{{.PY}} .github/scripts/images/tests/run_tests.py"
+
+  build:
+    desc: Local smoke build of one image dir (APP=<image dir>, e.g. images/caddy-distroless-base)
+    preconditions:
+      - sh: command -v docker >/dev/null 2>&1
+        msg: docker is required for local smoke builds
+      - sh: docker buildx version >/dev/null 2>&1
+        msg: docker buildx is required for local smoke builds
+    vars:
+      APP: '{{ or .APP (fail "Missing APP variable, e.g. task images:build APP=images/caddy-distroless-base") }}'
+      ARCH:
+        sh: uname -m | sed -e 's/aarch64/arm64/' -e 's/x86_64/amd64/'
+    cmds:
+      - "{{.PY}} .github/scripts/images/validate.py"
+      - |
+        set -euo pipefail
+        APP="{{.APP}}"
+        if [[ ! -f "${APP}/image.yaml" ]]; then echo "no image.yaml in ${APP}" >&2; exit 1; fi
+        NAME=$({{.PY}} -c 'import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))["app"])' "${APP}/image.yaml")
+        VERSION=$({{.PY}} .github/scripts/images/prepare.py --apps "${NAME}" --force | {{.PY}} -c 'import json,sys; m=json.load(sys.stdin); print(m["images"][0]["version"])')
+        if [[ -z "${VERSION}" ]]; then echo "no version resolved for ${NAME}" >&2; exit 1; fi
+        FILE="${APP}/Dockerfile"
+        if {{.PY}} -c 'import sys,yaml; meta=yaml.safe_load(open(sys.argv[1])) or {}; build=meta.get("build") or {}; sys.exit(0 if build.get("upstream") else 1)' "${APP}/image.yaml"; then
+          echo "assembling remote Dockerfile base for ${APP} (ADR-0010)"
+          "{{.PY}}" .github/scripts/images/assemble_remote.py --image-dir "${APP}"
+          FILE="${APP}/.build/Dockerfile"
+        fi
+        docker buildx build --load --platform "linux/{{.ARCH}}" --build-arg "VERSION=${VERSION}" -t "${NAME}:local" -f "${FILE}" "${APP}"
+        echo "smoke build OK: ${NAME}:local (linux/{{.ARCH}})"
+
+  bazel:
+    desc: Build one bazel-lane image target locally (APP=<image dir>, e.g. images/yt-dlp)
+    preconditions:
+      - sh: command -v bazel >/dev/null 2>&1
+        msg: bazel is required for the bazel lane (mise install bazel)
+    vars:
+      APP: '{{ or .APP (fail "Missing APP variable, e.g. task images:bazel APP=images/yt-dlp") }}'
+    cmds:
+      - "{{.PY}} .github/scripts/images/validate.py"
+      - |
+        set -euo pipefail
+        APP="{{.APP}}"
+        if [[ ! -f "${APP}/image.yaml" ]]; then echo "no image.yaml in ${APP}" >&2; exit 1; fi
+        TARGET=$({{.PY}} -c 'import sys,yaml; meta=yaml.safe_load(open(sys.argv[1])) or {}; print((meta.get("build") or {}).get("target") or "")' "${APP}/image.yaml")
+        if [[ -z "${TARGET}" ]]; then echo "no build.target in ${APP}/image.yaml" >&2; exit 1; fi
+        bazel build "${TARGET}"
+        echo "bazel build OK: ${TARGET}"
