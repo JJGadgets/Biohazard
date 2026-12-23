@@ -18,7 +18,7 @@ The biohazard cluster is reconciled by Flux from this monorepo, and every deploy
 
 The `ai` namespace (`kube/deploy/apps/ai/`) already exists and enforces Pod Security Admission `restricted` (enforce/audit/warn) via `kube/deploy/apps/ai/ns.yaml`. It currently hosts DeepTutor (`kube/deploy/apps/ai/deeptutor/` — app-template chart 5.0.1, gvisor, VolSync-backed `block` PVC, UID 1000) and the shared app-vars ExternalSecret (`kube/deploy/apps/ai/vars.yaml`). OpenClaw, the other agent workload, runs in its own `openclaw` namespace as UID 1000 (the upstream `node` user) and keeps regenerable tool caches in a non-VolSync misc PVC `openclaw-misc` (storageClass `block-2`, ReadWriteOnce, `prune: Disabled`) mounted via subPaths for Homebrew, mise, Go, Gradle, and cache trees (`kube/deploy/apps/openclaw/app/pvc.yaml`, `kube/deploy/apps/openclaw/app/hr.yaml`).
 
-Two image facts established during planning constrain everything else (image reference verified against Docker Hub on 2026-12-13: tag `v1.0.2` is active and its manifest-list digest matches the pin in this record):
+Two image facts established during planning constrain everything else (image reference verified against Docker Hub on 2026-12-23: tag `v1.0.8`, pushed 2026-12-20, is the latest stable release tag, and its manifest-list digest matches the pin in this record):
 
 1. The image is s6-overlay based, and its stage2 hook / main wrapper only accepts UID 0 (root) or the image's build-time `hermes` user UID, which is **10000**. No other UID is supported.
 2. The application keeps all of its state in one directory, `/opt/data`, and serves its API on port 8642.
@@ -63,7 +63,7 @@ Out of scope: exhaustive manifest contents (tracked in the implementation PR), h
 
 ## Decision
 
-We will deploy the NousResearch Hermes Agent (`docker.io/nousresearch/hermes-agent`, pinned `v1.0.2@sha256:08cb9e4a747055943ab6e7d9c3940c1a622cd032e7bf2f0c63cf9afcb080158a`) as a new app in the existing `ai` namespace, reconciled by Flux via the bjw-s app-template chart (5.0.1), running as non-root UID/GID 10000 under gvisor.
+We will deploy the NousResearch Hermes Agent (`docker.io/nousresearch/hermes-agent`, pinned `v1.0.8@sha256:9e2becbb852d515be0261ae813bffbfc5bd0389446e90e7518f93b4d58be90a0`) as a new app in the existing `ai` namespace, reconciled by Flux via the bjw-s app-template chart (5.0.1), running as non-root UID/GID 10000 under gvisor.
 
 1. **Placement and structure.** New app tree `kube/deploy/apps/ai/hermes/` mirroring `kube/deploy/apps/ai/deeptutor/` — the cleanest ai-namespace example: app-local `app/chart.yaml` (OCIRepository pinning app-template 5.0.1), `app/hr.yaml` (HelmRelease), explicit `app/kustomization.yaml`, and app + PVC Flux Kustomizations in `ks.yaml`. Registered by adding `../../../deploy/apps/ai/hermes/` to the master kustomization `kube/clusters/biohazard/flux/kustomization.yaml`, alongside the existing `ai/` and `ai/deeptutor/` entries. No new Namespace: `ai` already exists and enforces `restricted` (`kube/deploy/apps/ai/ns.yaml`).
 
@@ -185,7 +185,7 @@ Repository references:
 
 External:
 
-- Hermes Agent image: docker.io/nousresearch/hermes-agent tag `v1.0.2`, manifest-list digest `sha256:08cb9e4a747055943ab6e7d9c3940c1a622cd032e7bf2f0c63cf9afcb080158a` (verified via the Docker Hub registry API on 2026-12-13; Renovate maintains the digest pin thereafter).
+- Hermes Agent image: docker.io/nousresearch/hermes-agent tag `v1.0.8`, manifest-list digest `sha256:9e2becbb852d515be0261ae813bffbfc5bd0389446e90e7518f93b4d58be90a0` (verified against Docker Hub on 2026-12-23: v1.0.8, pushed 2026-12-20, is the latest stable release tag; canary and main tags are pre-release channels and are excluded; multi-arch linux/amd64 + linux/arm64; Renovate maintains the pin thereafter).
 
 Related ADRs:
 
