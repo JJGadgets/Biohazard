@@ -19,21 +19,10 @@ spec:
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: ai
-    # LLM and tool endpoints; llmkube, toolhive, github and pypi arrive via their opt-in labels
+    # Homebrew, web-search providers, and Nous services
     - toFQDNs:
         - matchName: "brew.sh"
         - matchPattern: "*.brew.sh"
-        - matchName: "openrouter.ai"
-        - matchPattern: "*.openrouter.ai"
-        - matchName: "nvidia.com"
-        - matchPattern: "*.nvidia.com"
-        - matchPattern: "*.*.nvidia.com"
-        - matchName: "opencode.ai"
-        - matchPattern: "*.opencode.ai"
-        - matchName: "openai.com"
-        - matchPattern: "*.openai.com"
-        - matchName: "chatgpt.com"
-        - matchPattern: "*.chatgpt.com"
         - matchName: "parallel.ai"
         - matchPattern: "*.parallel.ai"
         - matchName: "duckduckgo.com"
