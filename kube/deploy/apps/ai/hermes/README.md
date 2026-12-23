@@ -6,7 +6,7 @@ hook accepts only UID 0 or the build-time `hermes` UID, and the namespace
 enforces `restricted` Pod Security). Serves the OpenAI-compatible API
 server on :8642 behind the `envoy-internal` Gateway; the dashboard and
 webapp are not enabled. See
-`docs/adr/0004-deploy-hermes-agent-in-ai-namespace.md` for the decision
+`docs/adr/0010-deploy-hermes-agent-in-ai-namespace.md` for the decision
 record.
 
 The app manifests mirror `kube/deploy/apps/ai/deeptutor/` (app-template

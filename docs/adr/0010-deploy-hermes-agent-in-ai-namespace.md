@@ -1,4 +1,4 @@
-# ADR-0004: Deploy the NousResearch Hermes Agent in the ai Namespace
+# ADR-0010: Deploy the NousResearch Hermes Agent in the ai Namespace
 
 ## Status
 
@@ -31,7 +31,7 @@ The memini memory server's ExternalSecret already provisions a `biohazard-hermes
 
 Standing cluster constraints apply: default-deny egress with label-based opt-in network policies (`AGENTS.md` "Network Policies", `.agents/networking.md`), secret hygiene via 1Password → ExternalSecret only, digest-pinned images, and gvisor/kata runtime isolation as defense in depth (ADR-0001; `kube/deploy/core/runtime/gvisor/`, `kube/clusters/biohazard/config/kata.yaml`).
 
-**ADR convention.** Per the convention established by ADR-0002, ADRs live in `docs/adr/`, filenames are `NNNN-<slug>.md`, titles are `ADR-NNNN: <title>`, and numbering is global. This record continues the sequence as ADR-0004.
+**ADR convention.** Per the convention established by ADR-0002, ADRs live in `docs/adr/`, filenames are `NNNN-<slug>.md`, and titles are `ADR-NNNN: <title>`. This record takes the next free number above the highest existing ADR number in `docs/adr/` (0009), so it is ADR-0010.
 
 ## Decision Drivers
 
