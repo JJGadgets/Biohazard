@@ -10,9 +10,10 @@ spec:
   transport: stdio # default; explicit for clarity
   groupRef:
     name: mcp
+  serviceAccount: caldav-mcp # dedicated SA pins the Cilium security identity used by both netpols
   env:
     - name: CALDAV_URL
-      value: "https://${APP_DNS_RADICALE:=radicale}" # Radicale Service, port 80 -> targetPort 8080
+      value: "http://radicale.radicale.svc.cluster.local" # direct in-cluster Service (port 80 -> targetPort 8080) bypassing envoy-internal
     - name: CALDAV_ALLOW_PLAINTEXT
       value: "true" # required for plain http to non-loopback host; AGENTS.md waives intra-cluster TLS
     - name: CALDAV_TIMEZONE
@@ -29,9 +30,6 @@ spec:
           egress.home.arpa/apiserver: allow # proxy attaches to pods via API server SPDY
           ingress.internal/toolhive: allow # opts proxy pod into VMCP ingress CCNP
   podTemplateSpec:
-    metadata:
-      labels:
-        dns.home.arpa/l7: "true"
     spec:
       runtimeClassName: gvisor
       automountServiceAccountToken: false
@@ -71,17 +69,14 @@ metadata:
   namespace: mcp
 spec:
   endpointSelector:
-    matchLabels: # StatefulSet pod labels set by the toolhive proxy-runner
-      app: caldav
-      toolhive: "true"
+    matchLabels: # dedicated caldav-mcp SA pins the Cilium security identity of the StatefulSet pods
+      io.cilium.k8s.policy.serviceaccount: caldav-mcp
   egress: # egress half of the caldav-radicale netpol pair; ingress half is in kube/deploy/apps/radicale/app/netpol.yaml
-    # - toEndpoints:
-    #     - matchLabels:
-    #         io.kubernetes.pod.namespace: radicale
-    #         app.kubernetes.io/name: radicale
-    #   toPorts:
-    #     - ports:
-    #         - port: "8080" # pod target port; Radicale Service maps 80 -> 8080
-    #           protocol: TCP
-    - toFQDNs:
-        - matchName: "${APP_DNS_RADICALE:=radicale}"
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: radicale
+            app.kubernetes.io/name: radicale
+      toPorts:
+        - ports:
+            - port: "8080" # pod target port; Radicale Service maps 80 -> 8080; Cilium evaluates egress post-DNAT
+              protocol: TCP
