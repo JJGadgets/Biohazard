@@ -130,6 +130,10 @@ spec:
         - matchLabels:
             io.kubernetes.pod.namespace: llmkube
             inference.llmkube.dev/runtime: vllm
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: llmkube
+            inference.llmkube.dev/runtime: radiance
     - toFQDNs:
         - matchName: "silverhawk.internal"
       toPorts:
@@ -203,6 +207,7 @@ spec:
           - llamacpp
           - generic
           - vllm
+          - radiance
       - key: ai.internal/voice
         operator: NotIn
         values: ["true"]
