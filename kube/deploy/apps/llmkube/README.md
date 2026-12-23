@@ -1,8 +1,8 @@
 # LLMKube
 
-Model manifests are grouped by responsibility: `models/common.yaml` holds shared storage, pool/router, and the HTTP port-80 alias; `models/qwen3.6-35b-a3b.yaml` is the llama.cpp backend, `models/qwen3.6-35b-a3b-vllm.yaml` is the GPTQ vLLM backend, `models/qwen3.6-35b-a3b-strata.yaml` is the Strata generic-runtime alternative reusing the same Qwen GGUF `Model`, and `models/embed.yaml` / `models/rerank.yaml` hold the embedding and reranking services, and `models/kokoro.yaml` holds the Kokoro TTS service.
+Model manifests are grouped by responsibility: `models/common.yaml` holds shared storage, pool/router, and the HTTP port-80 alias; `models/qwen3.6-35b-a3b.yaml` is the llama.cpp backend, `models/qwen3.6-35b-a3b-vllm.yaml` is the GPTQ vLLM backend, `models/qwen3.6-35b-a3b-strata.yaml` is the Strata generic-runtime alternative reusing the same Qwen GGUF `Model`, and `models/embed.yaml` / `models/rerank.yaml` hold the embedding and reranking services, and `models/voice.yaml` holds the merged voice (TTS + ASR) service.
 
-LLMKube 0.10.13 is installed through its upstream OCI Helm chart and Flux
+LLMKube 0.11.2 is installed through its upstream OCI Helm chart and Flux
 HelmRelease. The Qwen weights/projector, embedding and reranker GGUFs, and
 chat template are fetched by LLMKube-managed prefetch Jobs at pinned Hugging
 Face revisions before the serving pod is created. There is no app-owned download Job. The operator's
@@ -66,7 +66,7 @@ backend. Humming-specific flags and template kwargs are passed through
 `extraArgs`, with the input activation quantization JSON supplied through
 `VLLM_HUMMING_INPUT_QUANT_CONFIG`.
 
-LLMKube 0.10.13 marks `cpuOffloadGB` with a `CPUOffloadUnverified` advisory:
+LLMKube 0.11.2 marks `cpuOffloadGB` with a `CPUOffloadUnverified` advisory:
 vLLM can accept `--cpu-offload-gb` without actually offloading weights in
 some configurations. Confirm the server logs show the offloader and
 offloaded-parameter counts (or that the model load footprint is reduced)
@@ -122,126 +122,30 @@ Strata runs as the non-root `APP_UID_LLMKUBE` UID/GID with `fsGroup` on writable
 
 Strata deliberately has no Kubernetes memory limit: its upstream Docker documentation warns that the model planner uses host RAM information and the engine can be OOM-killed by an artificially tight cgroup cap. The `20Gi` memory request is scheduling metadata, not a cap.
 
-## Kokoro TTS
+## Voice service
 
-`kokoro-82m` is the OpenAI-compatible text-to-speech service, built on
-`wintbiit/sherpa-onnx-openai-server`, a Rust HTTP server around the
-`sherpa-onnx` Kokoro `OfflineTts` runtime. It runs on the shared Tesla T4
-on `sinon` with the fp32 Kokoro package. The weights live in VRAM
-(~380 MiB on a 16 GB card), so the pod reserves little host RAM: a
-200Mi request and a 2Gi cap.
+`voice` is one OpenAI-compatible speech service: a single `Model` + `InferenceService` pair running one sherpa-onnx process that serves both Qwen3-ASR-1.7B (FP16 ONNX) speech recognition and Kokoro-82M (FP16) text-to-speech on the shared Tesla T4 on `sinon`. The server is the `ciel-shieru/sherpa-onnx-openai-server` fork of `wintbiit/sherpa-onnx-openai-server` (built from commit `d32b5241d7b31ff43f9f1983e38bd24791073df8`), pinned by image digest; Renovate bumps the digest. ADR-0009 records the design; the superseded Kokoro-only and sglang-omni ASR setups are replaced.
 
-The Model prefetches `csukuangfj/kokoro-multi-lang-v1_1`, the official
-mirror of the k2-fsa `sherpa-onnx` tts-models release, at a pinned Hugging
-Face revision into `llmkube-models`. The staged set is the fp32 ONNX model
-(`model.onnx`), `voices.bin`, `tokens.txt`, the English and Chinese
-lexicons, and the `espeak-ng-data` phonemization tree. The Chinese jieba
-`dict/`, the `*-zh.fst` normalization rules, and `lexicon-gb-en.txt` are
-not staged: the server does not reference them. The serving container
-mounts the cache read-only and receives the staged directory through
-`LLMKUBE_MODEL_DIR`.
+The Model stages two sources into `llmkube-models`, with every file pinned by `fileSha256`:
 
-The public interface is unchanged: Model and InferenceService `kokoro-82m`,
-router backend `kokoro`, and `/v1/audio/speech`. Clients call
-`POST http://llmkube-router-proxy.llmkube.svc.cluster.local/v1/audio/speech`
-with `"model": "kokoro"`; the router rewrites the model field to
-`kokoro-82m`, and `MODEL_ALIASES` accepts `kokoro`, `kokoro-82m`, `tts-1`,
-`tts-1-hd`, and `gpt-4o-mini-tts`. Voices are the server defaults
-(`alloy`, `echo`, `fable`, `onyx`, `nova`, `shimmer`); `VOICE_MAP_JSON` is
-the escape hatch for Kokoro voice names. The server exposes `mp3`
-(default), `wav`, `pcm`, and `flac`; it does not support `opus`, `aac`,
-streaming, or custom voice objects.
+- ASR: `hf://luigi000/qwen3-asr-1.7b-onnx-fp16` at revision `90c70bc1dfce2456bc0bcdc286ffc2eaff2d7e8b` — `conv_frontend.onnx`, `encoder.onnx(.data)`, `decoder.onnx(.data)`, and the `tokenizer/` tree.
+- TTS: one absolute URL entry for `Varossier/kokoro-multi-lang-v1_0-fp16` at revision `430179eab4a229a3a71ba18832f48740f1fa67cb` — the `kokoro-multi-lang-v1_0-fp16.tar.bz2` package (sha256 `09fdba58c33de5694d1346a4d9e2aee33678c6f3d3e8a56e4fb45fdef86ef0dc`), staged under its basename. It replaces the old fp32 `csukuangfj/kokoro-multi-lang-v1_1` package. The owner's original URL said `Vrossier`; the real repository is `Varossier`.
 
-The server listens on its default port 8080 (`/healthz`, `/v1/models`,
-`/v1/audio/speech`). The pod keeps the `ai.internal/kokoro` label, so the
-dedicated `llmkube-kokoro` policy allows ingress only from the router on
-8080 and denies all egress. The service sets no API key: LLMKube's router
-does not forward backend keys, so isolation comes from Cilium. The pod runs
-as `APP_UID_LLMKUBE` with a read-only root filesystem, dropped
-capabilities, RuntimeDefault seccomp, and a writable `/tmp` emptyDir for
-espeak-ng temporaries. The host-RAM knobs (`MALLOC_ARENA_MAX`,
-`MALLOC_TRIM_THRESHOLD_`, `OMP_NUM_THREADS=1`, `SHERPA_ONNX_NUM_THREADS=1`)
-keep the footprint small. The server log must show the CUDA provider; a
-`CPUExecutionProvider` line means the GPU path failed.
+The container command extracts the tarball into `/tmp/kokoro` at startup behind an idempotency guard, then execs the server; `MODEL_DIR` points at the extracted tree and `ASR_MODEL_DIR` at the staged ONNX files. `/tmp` is a 1Gi writable emptyDir.
 
-## Qwen3-ASR realtime transcription
+The server exposes `GET /healthz`, `GET /v1/models`, `POST /v1/audio/speech`, and `POST /v1/audio/transcriptions` on port 8080.
 
-`qwen3-asr-1.7b` is the realtime streaming speech-recognition service, built
-on sglang-omni v0.3.0 (`sgl-project/sglang-omni`). It runs on the shared
-Tesla T4 on `sinon` and serves Qwen3-ASR-1.7B. The serving image is a custom
-digest-pinned build made in the containers repo: it installs sglang-omni at
-commit `178efb5ce091213cf11bd41a21aa1daebbe8876d` (tag `v0.3.0`) into the
-official image's `/opt/sglang` venv at build time, then removes the base
-image's unpinned auto-clone entrypoint. The containers repo built the image
-and pushed it as `ghcr.io/jjgadgets/sglang-omni` tag `0.3.0`. The manifest
-pins the built image at digest
-`sha256:9ce79edacf9c4e54321e4714eccc635d220e608303b1a4b68c6f60c4b58f2da9`.
-Renovate bumps the digest.
+TTS keeps the router. Clients call `POST http://llmkube-router-proxy.llmkube.svc.cluster.local/v1/audio/speech` with `"model": "kokoro"`; the router backend `kokoro` points at the `voice` service and rewrites the model field to `kokoro-82m` via `backendModelID`, so `MODEL_ALIASES` stays byte-identical: `kokoro`, `kokoro-82m`, `tts-1`, `tts-1-hd`, and `gpt-4o-mini-tts`. Voices and formats are the server defaults (`mp3`, `wav`, `pcm`, `flac`).
 
-The service exposes its surfaces on port 8000. The realtime WebSocket
-`/v1/realtime?intent=transcription` streams transcriptions of mono 16 kHz
-PCM16 audio; `--enable-realtime` mounts it. `POST /v1/audio/transcriptions`
-is the HTTP multipart transcription path and supports `stream=true` SSE.
-`GET /health` serves the probes and `GET /v1/models` lists the model.
+ASR bypasses the router: it buffers and JSON-parses every request body, so multipart uploads fail before routing. Clients call `POST http://voice.llmkube.svc.cluster.local:8080/v1/audio/transcriptions` with multipart `file` and `model=qwen3-asr-1.7b` (`ASR_MODEL_ALIASES` also accepts `qwen3-asr`). Client pods opt in with the label `ai.internal/llmkube=allow`; the `llmkube-voice` policy then allows their ingress on 8080. Direct ASR clients carrying `ai.internal/llmkube=allow` also need their own narrow egress allowance to the voice service: the opt-in `llmkube-router-proxy-egress` CCNP only allows egress from labeled pods to the router pod, so direct egress to `voice.llmkube.svc.cluster.local:8080` is dropped without it; a shared narrow egress allowance for voice clients needs an owner decision (follow-up). `response_format` supports `json` and `text` only — `verbose_json`, `srt`, and `vtt` are rejected because sherpa-onnx emits no timestamps on this path. The `language` field is accepted and ignored. Uploads are capped at 25 MiB.
 
-Clients reach the service through its ClusterIP, not the ModelRouter. The
-router reads every request body as JSON, so multipart
-`/v1/audio/transcriptions` fails with HTTP 400 before routing, and the
-router has no WebSocket handling for `/v1/realtime`. A commented backend and
-rule block in `models/common.yaml` records the intended wiring for a future
-upstream multipart/WebSocket passthrough. Client pods opt in with the label
-`ai.internal/llmkube=allow`; the `llmkube-models` Cilium policy then allows
-their L4 ingress to the ASR pod on any port, and its `egress: []` fits the
-pre-staged weights. Direct WebSocket clients also need their own narrow
-egress allowance: the opt-in `llmkube-router-proxy-egress` policy only
-allows egress to the router pod.
+The server exposes no `/metrics` endpoint, so the `PodMonitor/llmkube-inference` target for this pod shows down; the pod also carries no `prom.home.arpa/kps` label. This monitoring gap is documented in ADR-0009 Follow-Ups.
 
-The Model prefetches `Qwen/Qwen3-ASR-1.7B` at the pinned Hugging Face
-revision `7278e1e70fe206f11671096ffdd38061171dd6e5` into `llmkube-models`.
-The staged set is the two safetensors weight shards, the shard index, and
-the config, tokenizer, and processor files; `README.md` and `.gitattributes`
-are not staged. `fileSha256` pins both shards by their HF LFS oid (content
-SHA256): `model-00001-of-00002.safetensors`
-`a4cd1f1a04d90b757dc7f7dd26254e69a013b19e80efe590a83c6a3bde8608d6` and
-`model-00002-of-00002.safetensors`
-`6e0b9d9e09e2e0238e7ef3cc8a484ab387e91b90f1900bedf88bc92d7929ccfc`. The
-prefetch verifies the hashes, and `modelCache.prefetch: true` holds the
-rollout until staging completes.
+VRAM budget on the shared 16 GB T4: ~4.5-5 GB for the ASR FP16 model plus ~0.2 GB for Kokoro FP16, with inference serialized (`MAX_CONCURRENT_INFERENCE=1`). Time-slicing does not partition VRAM, so coexistence with the embed/rerank slots is a runtime watch item.
 
-The service requests both NVIDIA device-plugin GPUs (`hardware.gpu.count: 2`
-and `resources.gpu: 2`) and sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` and
-`CUDA_VISIBLE_DEVICES=0` so the pod sees only the T4 under this node's
-PCI-order convention. Time-slicing does not partition VRAM, so the server
-caps its own static allocation: `--asr.engine.mem_fraction_static 0.5`
-bounds static VRAM at roughly 8 GB of the 16 GB card, shared with kokoro and
-any embed/rerank slots. `--asr.engine.max_running_requests 1` allows one
-running request at a time. The checkpoint auto-resolves to BF16, and Turing
-SM75 has no native BF16 tensor cores, so `--asr.factory.dtype float16` is
-required. Validate the GPU identity in-container after any device-plugin or
-hardware change.
+The pod keeps the kokoro security posture: non-root `APP_UID_LLMKUBE` UID/GID, read-only root filesystem, dropped capabilities, RuntimeDefault seccomp, no privilege escalation, and the dedicated `llmkube-voice` Cilium policy allows ingress only from the router and opted-in callers on 8080 and denies all egress. The host-RAM knobs (`MALLOC_ARENA_MAX`, `MALLOC_TRIM_THRESHOLD_`, `OMP_NUM_THREADS=1`, `SHERPA_ONNX_NUM_THREADS=1`) keep the footprint small. The server log must show the CUDA provider; a `CPUExecutionProvider` line means the GPU path failed.
 
-The pod carries `prom.home.arpa/kps: allow`, so `PodMonitor/llmkube-inference`
-scrapes `/metrics`. The server mounts `/metrics` only when engine metrics
-are enabled, so the manifest passes `--asr.engine.enable_metrics true`. The
-pod runs as `APP_UID_LLMKUBE` with a read-only root filesystem, dropped
-capabilities, RuntimeDefault seccomp, a writable `/tmp` emptyDir for JIT and
-CUDA caches, and a 1Gi memory-backed `/dev/shm` (the generic runtime gets no
-operator-provided shm). `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`
-block any runtime HF access.
-
-Verify at runtime:
-
-1. `nvidia-smi` in the container shows only the Tesla T4.
-2. The server log shows the float16 path and no BF16 errors.
-3. FlashInfer loads its prebuilt providers or JIT-compiles SM75 kernels into
-   `/tmp/flashinfer`; the first start can be slow while the kernels compile,
-   and a JIT failure needs an attention-backend change.
-4. WebSocket smoke test against `/v1/realtime?intent=transcription` with a
-   16 kHz mono PCM16 WAV: expect the `session.update` ack, then
-   `transcription.segment` events, then `transcription.completed`.
-5. Multipart smoke: `curl -F model=qwen3-asr-1.7b -F file=@sample.wav
-   http://qwen3-asr-1.7b.llmkube.svc.cluster.local:8000/v1/audio/transcriptions`.
-6. The `/metrics` target is up in KPS/victoria.
+Verify at runtime after Flux reconciles: the prefetch Job stages ~4.9 GB with sha256 verification; the pod lands on sinon; a TTS smoke through the router with model `kokoro`; an ASR multipart smoke through the ClusterIP with model `qwen3-asr-1.7b`; `/v1/models` lists both alias sets; negative tests (multipart via the router fails, unlabeled pods are denied, voice pod egress is denied). The full checklist is in ADR-0009 Follow-Ups.
 
 ## Adding another swappable model
 
