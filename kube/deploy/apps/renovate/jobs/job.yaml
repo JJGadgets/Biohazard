@@ -56,4 +56,15 @@ spec:
     - name: RENOVATE_PLATFORM_COMMIT
       value: "enabled" # canonical 45.x value; the old GHA "true" is coerced with a warning
     - name: RENOVATE_REPOSITORY_CACHE
-      value: "enabled" # local repo cache per run; the cross-run lookup cache comes from valkey
+      value: "enabled" # per-repo extraction cache; persists across runs on the renovate-cache PVC
+    - name: RENOVATE_CACHE_DIR
+      value: "/mnt/renovate-cache" # keep all caches on the PVC; clones and scratch stay on the /tmp emptyDir
+    - name: RENOVATE_PRESET_CACHE_PERSISTENCE
+      value: "true" # resolved presets cache in the valkey package cache; every repo is trusted
+  extraVolumes:
+    - name: renovate-cache
+      persistentVolumeClaim:
+        claimName: renovate-cache
+  extraVolumeMounts:
+    - name: renovate-cache
+      mountPath: "/mnt/renovate-cache"

@@ -36,9 +36,10 @@ spec:
             passwordKey: default # the operator and the valkey init script read this key
       resources:
         requests:
+          cpu: 10m # cache lookups are lightweight; same request as the operator pod
           memory: 256Mi # cache data is small; request equals the limit
         limits:
-          memory: 256Mi
+          memory: 256Mi # no CPU limit: a cap would throttle lookup bursts
     policy:
       enabled: true
       allowedHosts:
