@@ -1,0 +1,100 @@
+---
+# yaml-language-server: $schema=https://crds.jank.ing/external-secrets.io/externalsecret_v1beta1.json
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: &name tinfoild-github-app
+  namespace: renovate
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: 1p
+  dataFrom:
+    - extract:
+        key: "tinfoild - ${CLUSTER_NAME}" # 1P item in vault biohazard with fields APP_ID, INSTALL_ID, PEM, WEBHOOK_TOKEN, GIT_AUTHOR
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: *name
+    template:
+      type: Opaque
+      data:
+        APP_ID: '{{ .APP_ID }}'
+        INSTALL_ID: '{{ .INSTALL_ID }}'
+        PEM: '{{ .PEM }}'
+      metadata:
+        labels:
+          renovate-operator.mogenius.com/allow-ref: "true" # the policy engine needs this label to read the secret
+---
+# yaml-language-server: $schema=https://crds.jank.ing/external-secrets.io/externalsecret_v1beta1.json
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: &name renovate-webhook-token
+  namespace: renovate
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: 1p
+  dataFrom:
+    - extract:
+        key: "tinfoild - ${CLUSTER_NAME}" # same 1P item, field WEBHOOK_TOKEN (set a strong random value)
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: *name
+    template:
+      type: Opaque
+      data:
+        token: '{{ .WEBHOOK_TOKEN }}' # the job webhook authentication reads this secret with key token
+      metadata:
+        labels:
+          renovate-operator.mogenius.com/allow-ref: "true" # the policy engine needs this label to read the secret
+---
+# yaml-language-server: $schema=https://crds.jank.ing/external-secrets.io/externalsecret_v1beta1.json
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: &name renovate-git-author
+  namespace: renovate
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: 1p
+  dataFrom:
+    - extract:
+        key: "tinfoild - ${CLUSTER_NAME}" # same 1P item, field GIT_AUTHOR (the commit author string)
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: *name
+    template:
+      type: Opaque
+      data:
+        RENOVATE_GIT_AUTHOR: '{{ .GIT_AUTHOR }}'
+---
+# yaml-language-server: $schema=https://crds.jank.ing/external-secrets.io/externalsecret_v1beta1.json
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: &name renovate-valkey-auth
+  namespace: renovate
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: 1p
+  dataFrom:
+    - extract:
+        key: "renovate - ${CLUSTER_NAME}" # 1P item in vault biohazard with field VALKEY_PASSWORD
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: *name
+    template:
+      type: Opaque
+      data:
+        default: '{{ .VALKEY_PASSWORD }}' # the key matches the valkey ACL default user name
