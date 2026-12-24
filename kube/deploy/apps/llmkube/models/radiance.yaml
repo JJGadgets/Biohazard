@@ -47,6 +47,8 @@ spec:
   quantization: IQ4R-V4
   reclaimPolicy: Delete
   # prefetch: true
+  modelCache:
+    claimName: llmkube-model-cache # Declared staging target; the Model stays unreferenced.
   prefetchNodeSelector:
     kubernetes.io/hostname: sinon
   prefetchTolerations:
@@ -78,6 +80,8 @@ spec:
   quantization: IQ4R-V4
   reclaimPolicy: Delete
   prefetch: true
+  modelCache:
+    claimName: llmkube-model-cache # The radiance InferenceService stages this primary Model into this claim.
   prefetchNodeSelector:
     kubernetes.io/hostname: sinon
   prefetchTolerations:
@@ -167,8 +171,8 @@ spec:
     fluentbit.io/parser: "logfmt"
   modelRef: qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance
   runtime: radiance
-  # Standalone Radiance (not vLLM or vllm-radiance), pinned to linux/amd64.
-  image: ghcr.io/jjgadgets/radiance:llm-as-embeddings@sha256:5214f2d0ca62513393043570ef4e7f7dac025d41f292a7902bee6c8e6b244dde
+  # Upstream Radiance pinned by digest; the image ships linux/amd64 only.
+  image: docker.io/stilldeadcode/radiance:2.13.0@sha256:0e00ca2f8243da7e35f79df0eb0a57f76e0d1370034456f96bfada9d5ca0c328
   bindAddress: "0.0.0.0" # The operator owns server.host; all old services bound 0.0.0.0.
   nodeSelector:
     kubernetes.io/hostname: sinon
@@ -220,8 +224,6 @@ spec:
         qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance:
           aliases:
             - qwen4-35b-a3b-radiance # Public id kept 1-to-1 for the router backendModelID.
-          llm-embeddings: true # Custom fork feature; the reason this image is kept.
-          embedding-prompt-eol: default
           tp: 1
           max-model-len: 850100
           max-num-seqs: 10

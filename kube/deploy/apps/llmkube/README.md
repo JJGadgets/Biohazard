@@ -208,8 +208,7 @@ The served ids:
 
 - `qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance` — the primary id
   (LLMKube resolves the served id from `spec.modelRef`), with the alias
-  `qwen4-35b-a3b-radiance` so the old served id keeps working. This entry
-  carries `llm-embeddings: true` and `embedding-prompt-eol: default`.
+  `qwen4-35b-a3b-radiance` so the old served id keeps working.
 - `qwen3.8-27b-radiance` and `qwen3.8-27b-context-radiance` — additional
   models from the same `qwen3.8-27b-iqr-v4-radiance` Model (`file:
   qwen3.8-27b-iq4r-s-v4.rad`).
@@ -247,14 +246,15 @@ the old qwen4 ConfigMap is gone because the runtime writes each served
 entry's model path itself; `spec.bindAddress: 0.0.0.0` is set because the
 operator owns `server.host` and all four old services bound 0.0.0.0.
 
-Image decision: the merged service keeps
-`ghcr.io/jjgadgets/radiance:llm-as-embeddings@sha256:5214f2d0ca62513393043570ef4e7f7dac025d41f292a7902bee6c8e6b244dde`,
-the only image carrying the custom `llm-embeddings` / `embedding-prompt-eol`
-feature the qwen4 path depends on. UNVERIFIED RISK: the image base is between
-Radiance v2.7.0 and v2.8.0, while the Muse-Glimmer-1.5 container was
-converted and smoke-tested with Radiance 2.9.0; end-to-end loading on this
-base is unverified. The choice is reversible (a one-line image swap); see
-ADR-0011 Considered Options 4-6 and Follow-Ups.
+Image: upstream `docker.io/stilldeadcode/radiance:2.13.0@sha256:0e00ca2f8243da7e35f79df0eb0a57f76e0d1370034456f96bfada9d5ca0c328`
+(owner decision 2026-12-24; `latest` resolves to the same digest). 2.13.0 is
+newer than the 2.9.0 base the Muse-Glimmer-1.5 container was converted and
+smoke-tested on, so that load risk is gone. Upstream has no
+`llm-embeddings` / `embedding-prompt-eol` (Radiance refuses unknown config
+keys at load), so the qwen4 entry drops both keys and loses its embeddings
+mode; chat/completions are unchanged. The fork
+`ghcr.io/jjgadgets/radiance:llm-as-embeddings` remains the only path back to
+that mode (rebuild on a >= 2.9 base — ADR-0011 Follow-Ups).
 
 Network policy: CNP `llmkube-models` adds `radiance` to its
 `inference.llmkube.dev/runtime` list, and CNP `llmkube-router-proxy` gains
@@ -262,14 +262,14 @@ a `radiance` egress block, so the router can reach the merged pod. Serving
 pods keep `egress: []`.
 
 Staging: serving pods have no egress, so staging is operator-managed prefetch
-only. The primary Model stages through the service's
-`modelCache: {claimName: llmkube-model-cache, prefetch: true}`; the
-additional Models and the chat template carry `prefetch: true` and their own
-`modelCache.claimName` (`llmkube-model-cache` for weights,
-`llmkube-templates` for the template) because each prefetched model needs
-its own claim target. Prefetches are pinned to `sinon`
-(`prefetchNodeSelector` + `llm.internal` toleration) because the claims
-are ReadWriteOnce.
+only. Every Radiance Model declares `modelCache.claimName:
+llmkube-model-cache` (owner direction 2026-12-24): the service's own
+`modelCache: {claimName: llmkube-model-cache, prefetch: true}` stages the
+primary Model, the additional Models mount the claim read-only gated on
+their prefetch Job, and the unreferenced davetha Model only declares the
+target. The muse chat template stays on `llmkube-templates` per the template
+convention. Prefetches are pinned to `sinon` (`prefetchNodeSelector` +
+`llm.internal` toleration) because the claims are ReadWriteOnce.
 
 ### AMD GPU Operator and DRA
 
