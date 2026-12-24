@@ -72,6 +72,12 @@ Dashboards are pulled from remote URLs (VictoriaMetrics and Kubernetes folders) 
 - `fluentbit/` — DaemonSet tailing node logs (dmesg, Kubernetes container logs) into VictoriaLogs via `/insert/jsonline` with stream fields.
 - `vector/` — processing pipelines (e.g. FortiGate syslog; its VictoriaLogs sink is currently commented out; FortiGate metrics are normalized with a `prometheus_exporter` pipeline).
 
+## MCP servers for VictoriaMetrics and VictoriaLogs
+
+- `victoria/mcp/` — HelmReleases for the official `victoria-metrics-mcp` and `victoria-logs-mcp` charts (OCI `victoria` HelmRepository, Flux Kustomization `1-core-monitoring-victoria-mcp`). They run in the `monitoring` Namespace next to the stores they query: the metrics server reads `vmsingle-victoria:8429`, the logs server reads `victoria-logs-victoria-logs-single-server:9428`. Images are digest-pinned; pods run as `nobody` (65534) with a read-only rootfs and a memory `/tmp` emptyDir for the embedded docs index; ServiceAccount tokens are not mounted.
+- The pods carry the label `ingress.internal/toolhive: allow`, which opts them into the VMCP egress CNP and ingress CCNP in `kube/deploy/apps/toolhive/mcp/netpol.yaml`. No extra netpol is needed: the `monitoring` CNP already allows intra-namespace traffic, and Cilium policies are additive.
+- `kube/deploy/apps/toolhive/mcp/victoriametrics.yaml` and `victorialogs.yaml` hold the `MCPServerEntry` resources in the `mcp` Namespace, pointing at the in-cluster Service URLs (`allowPrivateEndpoint: true`). The ToolHive operator RBAC is namespace-scoped to `mcp`, so running the servers in `monitoring` and referencing them via entries keeps the ToolHive RBAC/netpol surface separate from the data-plane access to the stores.
+
 ## Exporters and other components
 
 - `node-exporter/` — chart `prometheus-node-exporter`, hostNetwork, ServiceMonitor (30s) enabled → converted to VMServiceScrape.

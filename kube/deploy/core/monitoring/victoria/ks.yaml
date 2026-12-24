@@ -77,6 +77,23 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
+  name: 1-core-monitoring-victoria-mcp
+  namespace: flux-system
+  labels: &l
+    app.kubernetes.io/name: "victoria"
+    app.kubernetes.io/instance: "mcp"
+spec:
+  commonMetadata:
+    labels: *l
+  path: ./kube/deploy/core/monitoring/victoria/mcp
+  targetNamespace: "monitoring"
+  dependsOn: # cluster provides vmsingle-victoria, logs provides the VictoriaLogs server
+    - name: 1-core-monitoring-victoria-cluster
+    - name: 1-core-monitoring-victoria-logs
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
   name: 1-core-monitoring-victoria-logs-pvc
   namespace: flux-system
   labels: &l
