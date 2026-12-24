@@ -37,39 +37,6 @@ spec:
 apiVersion: inference.llmkube.dev/v1alpha1
 kind: Model
 metadata:
-  name: qwen4-35b-a3b-iqr-v4-davetha-radiance
-  namespace: llmkube
-spec:
-  source: hf://davetha/Qwen4-35B-A3B-Radiance-IQ4R-V4-DFlash2@7cec5d629cdc6d933266bef30302212e95e1ba53
-  files:
-    - qwen4-35b-a3b-iq4r-v4-df2.rad
-  format: custom
-  quantization: IQ4R-V4
-  reclaimPolicy: Delete
-  # prefetch: true
-  modelCache:
-    claimName: llmkube-model-cache # Declared staging target; the Model stays unreferenced.
-  prefetchNodeSelector:
-    kubernetes.io/hostname: sinon
-  prefetchTolerations:
-    - key: llm.internal
-      operator: Exists
-      effect: NoSchedule
-  hardware:
-    accelerator: rocm
-    gpu:
-      enabled: true
-      vendor: amd
-      count: 1
-      # DRA owns placement; the existing claim can be shared within llmkube.
-      resourceClaims:
-        - name: gpu
-          resourceClaimName: r9700
----
-# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/model_v1alpha1.json
-apiVersion: inference.llmkube.dev/v1alpha1
-kind: Model
-metadata:
   name: qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance
   namespace: llmkube
 spec:
@@ -103,7 +70,7 @@ spec:
 apiVersion: inference.llmkube.dev/v1alpha1
 kind: Model
 metadata:
-  name: muse-glimmer-radiance
+  name: muse-glimmer-1.5-30b
   namespace: llmkube
 spec:
   source: hf://freqmodn/Muse-Glimmer-1.5-30B-iq4r-v4-df2@b2b91650da83eed44b0220d4d219de6f0081925b # Pin the HF revision; the .rad container includes the DFlash2 drafter.
@@ -131,27 +98,6 @@ spec:
       resourceClaims:
         - name: gpu
           resourceClaimName: r9700
----
-# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/model_v1alpha1.json
-apiVersion: inference.llmkube.dev/v1alpha1
-kind: Model
-metadata:
-  name: muse-glimmer-chat-template
-  namespace: llmkube
-spec:
-  source: hf://freqmodn/Muse-Glimmer-1.5-30B-iq4r-v4-df2@b2b91650da83eed44b0220d4d219de6f0081925b # Muse-Glimmer-1.5 chat needs this adapted template; the stock one fails to compile in Radiance 2.9.0.
-  files:
-    - muse15.jinja
-  format: custom
-  prefetch: true
-  prefetchNodeSelector:
-    kubernetes.io/hostname: sinon
-  prefetchTolerations:
-    - key: llm.internal
-      operator: Exists
-      effect: NoSchedule
-  modelCache:
-    claimName: llmkube-templates
 ---
 # yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/inferenceservice_v1alpha1.json
 apiVersion: inference.llmkube.dev/v1alpha1
@@ -189,8 +135,8 @@ spec:
   resources:
     gpu: 1
     cpu: "2"
-    memory: 26Gi
-    memoryLimit: 26Gi
+    memory: 24Gi
+    memoryLimit: 24Gi
   parallelSlots: 10
   startupTimeout: 45m
   # Roll only when vllm:num_requests_running is 0, else after 15 min.
@@ -202,108 +148,65 @@ spec:
       - name: qwen3.8-27b-radiance
         modelRef: qwen3.8-27b-iqr-v4-radiance
         file: qwen3.8-27b-iq4r-s-v4.rad
-      - name: qwen3.8-27b-context-radiance
-        modelRef: qwen3.8-27b-iqr-v4-radiance
-        file: qwen3.8-27b-iq4r-s-v4.rad
-      - name: muse-glimmer-radiance
-        modelRef: muse-glimmer-radiance
+      - name: muse-glimmer-1.5-30b
+        modelRef: muse-glimmer-1.5-30b
     config: |
       server:
         no-cors: true
       memory:
-        gpu-headroom-mib: 96 # Was 24 on qwen4/27b and 96 on context/muse; 96 is the conservative value.
+        gpu-headroom-mib: 24 # The old qwen4 value; the owner set it (2026-12-24).
         host-mib: 22528 # Pinned host RAM cap, from the qwen4 service.
       groups:
         radiance-fleet:
           exclusive: # One model resident at a time, as the old ModelPool did.
             - qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance
             - qwen3.8-27b-radiance
-            - qwen3.8-27b-context-radiance
-            - muse-glimmer-radiance
+            - muse-glimmer-1.5-30b
       models:
         qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance:
+          <<: &qwen_shared # The 22 keys both qwen models share; defined once, merged into the 27b entry.
+            tp: 1
+            kv-cache-dtype: i8
+            num-speculative-tokens: auto
+            embedding-placement: ram
+            vision-tower-placement: ram
+            chat-template-kwargs: {"preserve_thinking":true}
+            temp: 1.0
+            top-k: 20
+            top-p: 0.95
+            min-p: 0.0
+            presence-penalty: 0.0
+            repetition-penalty: 1.0
+            mm-max-patches: 16384
+            image-min-pixels: 65536
+            image-max-pixels: 4194304
+            video-min-pixels: 4096
+            video-max-pixels: 100663296
+            video-fps: 2
+            video-min-frames: 4
+            video-max-frames: 128
+            video-max-frame-tokens: 768
+            max-source-pixels: 67108864
           aliases:
             - qwen4-35b-a3b-radiance # Public id kept 1-to-1 for the router backendModelID.
-          tp: 1
           max-model-len: 850100
           max-num-seqs: 10
-          kv-cache-dtype: i8
-          num-speculative-tokens: auto
           draft-window: adaptive
-          embedding-placement: ram
-          vision-tower-placement: ram
           ngram-placement: disk
           prefix-cache-mib: 14336
           prefix-cache-ttl: 0
           checkpoint-draft-window: true
           checkpoint-policy: tip-only
           prefix-resume: nearest
-          chat-template-kwargs: {"preserve_thinking":true}
-          temp: 1.0
-          top-k: 20
-          top-p: 0.95
-          min-p: 0.0
-          presence-penalty: 0.0
-          repetition-penalty: 1.0
           reasoning-effort: high
-          mm-max-patches: 16384
-          image-min-pixels: 65536
-          image-max-pixels: 4194304
-          video-min-pixels: 4096
-          video-max-pixels: 100663296
-          video-fps: 2
-          video-min-frames: 4
-          video-max-frames: 128
-          video-max-frame-tokens: 768
-          max-source-pixels: 67108864
         qwen3.8-27b-radiance:
-          tp: 1
+          <<: *qwen_shared # The same 22 keys as the qwen4 entry.
           max-model-len: 200000
           max-num-seqs: 6
-          kv-cache-dtype: i8
-          num-speculative-tokens: auto
-          embedding-placement: ram
-          vision-tower-placement: ram
           override-chat-template: /chat-template/ffba7aa4ee3093e1/chat_template.jinja
-          chat-template-kwargs: {"preserve_thinking":true}
-          temp: 1.0
-          top-k: 20
-          top-p: 0.95
-          min-p: 0.0
-          presence-penalty: 0.0
-          repetition-penalty: 1.0
           reasoning-effort: medium
-          mm-max-patches: 16384
-          image-min-pixels: 65536
-          image-max-pixels: 4194304
-          video-min-pixels: 4096
-          video-max-pixels: 100663296
-          video-fps: 2
-          video-min-frames: 4
-          video-max-frames: 128
-          video-max-frame-tokens: 768
-          max-source-pixels: 67108864
           prefix-cache-mib: 16384
-        qwen3.8-27b-context-radiance:
-          tp: 1
-          max-model-len: 200000
-          max-num-seqs: 10
-          kv-cache-dtype: i8 # Was k6_v4; packed caches were removed in Radiance 2.0.0.
-          state-cache-dtype: f16
-          num-speculative-tokens: 0
-          embedding-placement: ram
-          vision-tower-placement: ram
-          override-chat-template: /chat-template/ffba7aa4ee3093e1/chat_template.jinja
-          chat-template-kwargs: {"preserve_thinking":true}
-          temp: 1.0
-          top-k: 20
-          top-p: 0.95
-          min-p: 0.0
-          presence-penalty: 0.0
-          repetition-penalty: 1.0
-          reasoning-effort: medium
-          prefix-cache-mib: 12288
-        muse-glimmer-radiance:
+        muse-glimmer-1.5-30b:
           tp: 1
           max-model-len: 800000
           max-num-seqs: 10
@@ -315,7 +218,6 @@ spec:
           prefix-resume: nearest
           prefix-cache-mib: 12288
           vision-tower-placement: ram
-          override-chat-template: /chat-template/46cf597960b5ad01/muse15.jinja
           temp: 1.0
           top-k: 64
           top-p: 0.95
