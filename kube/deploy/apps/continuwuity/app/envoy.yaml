@@ -6,13 +6,12 @@ metadata:
   name: &app continuwuity
   namespace: *app
 spec:
-  targetRefs:
+  targetSelectors:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
-      name: *app
   connection:
     bufferLimit: 8Mi
   tcpKeepalive: {}
   timeout:
     http:
-      requestTimeout: "120s"
+      requestTimeout: "300s"
