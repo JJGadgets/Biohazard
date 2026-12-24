@@ -1,6 +1,6 @@
 # LLMKube
 
-Model manifests are grouped by responsibility: `models/common.yaml` holds shared storage, pool/router, and the HTTP port-80 alias; `models/qwen3.6-35b-a3b.yaml` is the llama.cpp backend, `models/qwen3.6-35b-a3b-vllm.yaml` is the GPTQ vLLM backend, `models/qwen3.6-35b-a3b-strata.yaml` is the Strata generic-runtime alternative reusing the same Qwen GGUF `Model`, and `models/embed.yaml` / `models/rerank.yaml` hold the embedding and reranking services, `models/voice.yaml` holds the merged voice (TTS + ASR) service, and `models/radiance.yaml` holds the merged Radiance fleet service: five `Model` resources, one `radiance` InferenceService serving four model ids, and the `radiance` HTTPRoute. The three retired files (`qwen3.8-27b-radiance.yaml`, `qwen4-35b-a3b-radiance.yaml`, `muse-glimmer.yaml`) are gone; ADR-0011 (`docs/adr/0011-merge-radiance-inference-services-into-a-single-fleet-service.md`) records the merge.
+Model manifests are grouped by responsibility: `models/common.yaml` holds shared storage, pool/router, and the HTTP port-80 alias; `models/qwen3.6-35b-a3b.yaml` is the llama.cpp backend, `models/qwen3.6-35b-a3b-vllm.yaml` is the GPTQ vLLM backend, `models/qwen3.6-35b-a3b-strata.yaml` is the Strata generic-runtime alternative reusing the same Qwen GGUF `Model`, and `models/embed.yaml` / `models/rerank.yaml` hold the embedding and reranking services, `models/voice.yaml` holds the merged voice (TTS + ASR) service, and `models/radiance.yaml` holds the merged Radiance fleet service: three `Model` resources, one `radiance` InferenceService serving three model ids, and the `radiance` HTTPRoute. The three retired files (`qwen3.8-27b-radiance.yaml`, `qwen4-35b-a3b-radiance.yaml`, `muse-glimmer.yaml`) are gone; ADR-0011 (`docs/adr/0011-merge-radiance-inference-services-into-a-single-fleet-service.md`) records the merge.
 
 LLMKube 0.11.4 is installed through its upstream OCI Helm chart and Flux
 HelmRelease. The Qwen weights/projector, embedding and reranker GGUFs, and
@@ -200,7 +200,7 @@ ADR-0011 (`docs/adr/0011-merge-radiance-inference-services-into-a-single-fleet-s
 records this design. The four former standalone Radiance InferenceServices are
 merged into ONE LLMKube-native fleet service, `radiance`, in
 `models/radiance.yaml`: `runtime: radiance` (LLMKube 0.11.4's native AMD
-runtime), one pod on `sinon`, one image, one process serving four model ids
+runtime), one pod on `sinon`, one image, one process serving three model ids
 behind one port with on-demand load and park/unload. It **does not** join the
 `llmkube-llm` NVIDIA ModelPool.
 
@@ -209,42 +209,54 @@ The served ids:
 - `qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance` — the primary id
   (LLMKube resolves the served id from `spec.modelRef`), with the alias
   `qwen4-35b-a3b-radiance` so the old served id keeps working.
-- `qwen3.8-27b-radiance` and `qwen3.8-27b-context-radiance` — additional
-  models from the same `qwen3.8-27b-iqr-v4-radiance` Model (`file:
-  qwen3.8-27b-iq4r-s-v4.rad`).
-- `muse-glimmer-radiance` — additional model from the updated
-  `muse-glimmer-radiance` Model.
+- `qwen3.8-27b-radiance` — additional model from the same
+  `qwen3.8-27b-iqr-v4-radiance` Model (`file: qwen3.8-27b-iq4r-s-v4.rad`).
+- `muse-glimmer-1.5-30b` — additional model from the `muse-glimmer-1.5-30b`
+  Model, renamed from `muse-glimmer-radiance` (owner direction 2026-12-24).
 
-ModelRouter wiring: the four backends keep their names (`qwen4-35b-a3b-radiance`,
-`qwen3-8-27b-radiance`, `qwen3-8-27b-context-radiance`,
-`muse-glimmer-radiance`) and displayNames; each now points its
-`inferenceServiceRef` at `radiance` and carries a `backendModelID` set to
-the served id it selects. Rules, `defaultRouteStrategy`, `defaultRoute`,
-and the proxy section are unchanged, so every public model id keeps working
-1-to-1. The HTTPRoute `radiance` now points at `radiance:8000`.
+ModelRouter wiring: three backends keep their names (`qwen4-35b-a3b-radiance`,
+`qwen3-8-27b-radiance`, `muse-glimmer-radiance`) and displayNames; each
+points its `inferenceServiceRef` at `radiance` and carries a
+`backendModelID` set to the served id it selects. The muse backend's
+`backendModelID` is `muse-glimmer-1.5-30b` (the renamed served id); the
+backend name keeps the old form because the ModelRouter CRD forbids dots in
+backend names. The `qwen3-8-27b-context-radiance` backend and its
+`qwen3-8-27b-context` rule are removed (owner direction 2026-12-24): the
+public id `qwen3.8-27b-context` now falls through to `defaultRoute`
+(`qwen3-8-27b-radiance`) under `defaultRouteStrategy: BackendNameMatch`.
+The other rules, `defaultRouteStrategy`, `defaultRoute`, and the proxy
+section are unchanged, so every other public model id keeps working 1-to-1.
+The HTTPRoute `radiance` now points at `radiance:8000`.
 
 Muse-Glimmer-1.5 replaces the old DustinEwan nvfp4 build: the
-`muse-glimmer-radiance` Model stages
+`muse-glimmer-1.5-30b` Model (renamed from `muse-glimmer-radiance`, owner
+direction 2026-12-24) stages
 `hf://freqmodn/Muse-Glimmer-1.5-30B-iq4r-v4-df2` at revision
 `b2b91650da83eed44b0220d4d219de6f0081925b` (IQ4R-V4 + DFlash2 drafter,
-26.2 GB). The new `muse-glimmer-chat-template` Model stages `muse15.jinja`
-into `llmkube-templates`; the fleet entry overrides the chat template at
-`/chat-template/46cf597960b5ad01/muse15.jinja` because the stock template
-fails to compile in Radiance 2.9.0 and chat completions return 501 without
-the override.
+26.2 GB). The `muse-glimmer-chat-template` Model and the
+`override-chat-template` knob are removed (owner direction 2026-12-24):
+Radiance 2.13.0 carries first-class Muse-Glimmer support (Muse chatparse
+channel, golden tests), so the fleet uses the stock chat template.
+Validation dependency: muse `/v1/chat/completions` must return 200 on
+2.13.0; on a 501, re-add the template Model and override (pattern preserved
+in git history and ADR-0011).
 
-Residency: `groups.radiance-fleet.exclusive` lists the four served ids, so
+Residency: `groups.radiance-fleet.exclusive` lists the three served ids, so
 never two of them are resident at the same time — the old ModelPool
 one-model-resident semantics, now enforced in-process by the fleet scheduler.
-`memory.gpu-headroom-mib: 96` and `memory.host-mib: 22528` are global.
+`memory.gpu-headroom-mib: 24` (the old qwen4 value; owner direction
+2026-12-24) and `memory.host-mib: 22528` are global. The two qwen fleet
+entries share the 22 common tuning keys through one YAML anchor
+(`&qwen_shared`), per AGENTS rule 10; the LLMKube operator expands anchors
+and merge keys before it renders the ConfigMap.
 
-Radiance 2.x deviations from the old per-service configs: the context entry's
-`kv-cache-dtype k6_v4` becomes `i8` (packed caches were removed in Radiance
-2.0.0); `--attn-prefill-fp8 both` is dropped (the flag was removed in Radiance
-2.0.0); `--live` is dropped (a 1.x flag); the stale hardcoded cache path in
-the old qwen4 ConfigMap is gone because the runtime writes each served
-entry's model path itself; `spec.bindAddress: 0.0.0.0` is set because the
-operator owns `server.host` and all four old services bound 0.0.0.0.
+Radiance 2.x deviations from the old per-service configs: `--live` is dropped
+(a 1.x flag); the stale hardcoded cache path in the old qwen4 ConfigMap is
+gone because the runtime writes each served entry's model path itself;
+`spec.bindAddress: 0.0.0.0` is set because the operator owns `server.host`
+and all four old services bound 0.0.0.0. The removed context entry's
+`k6_v4` cache dtype and `--attn-prefill-fp8 both` flag leave with it (packed
+caches and that flag were removed in Radiance 2.0.0).
 
 Image: upstream `docker.io/stilldeadcode/radiance:2.13.0@sha256:0e00ca2f8243da7e35f79df0eb0a57f76e0d1370034456f96bfada9d5ca0c328`
 (owner decision 2026-12-24; `latest` resolves to the same digest). 2.13.0 is
@@ -265,11 +277,11 @@ Staging: serving pods have no egress, so staging is operator-managed prefetch
 only. Every Radiance Model declares `modelCache.claimName:
 llmkube-model-cache` (owner direction 2026-12-24): the service's own
 `modelCache: {claimName: llmkube-model-cache, prefetch: true}` stages the
-primary Model, the additional Models mount the claim read-only gated on
-their prefetch Job, and the unreferenced davetha Model only declares the
-target. The muse chat template stays on `llmkube-templates` per the template
-convention. Prefetches are pinned to `sinon` (`prefetchNodeSelector` +
-`llm.internal` toleration) because the claims are ReadWriteOnce.
+primary Model, and the additional Models mount the claim read-only gated on
+their prefetch Job. Prefetches are pinned to `sinon` (`prefetchNodeSelector`
++ `llm.internal` toleration) because the claims are ReadWriteOnce. The
+`llmkube-templates` PVC stays for the Qwen chat template the 27b entry
+overrides.
 
 ### AMD GPU Operator and DRA
 
@@ -303,7 +315,7 @@ AMD's R9700 release support explicitly lists device-plugin scheduling
 and metrics, **not hardware-validated DRA**.
 
 The model and template PVCs remain node-local to `sinon`. The fleet pod
-retains 10 parallel slots, 26Gi memory request/limit, and a single dedicated
+retains 10 parallel slots, 24Gi memory request/limit (the old qwen4 value), and a single dedicated
 R9700; the exclusive group keeps one model resident at a time. Do not
 interpret 10 slots as ten fully resident contexts or schedule competing
 memory-intensive workloads.
