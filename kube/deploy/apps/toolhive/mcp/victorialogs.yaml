@@ -1,0 +1,13 @@
+---
+# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/toolhive.stacklok.dev/mcpserverentry_v1alpha1.json
+apiVersion: toolhive.stacklok.dev/v1alpha1
+kind: MCPServerEntry
+metadata:
+  name: victorialogs
+  namespace: mcp
+spec:
+  groupRef:
+    name: mcp
+  remoteUrl: http://victoria-logs-mcp.monitoring.svc.cluster.local:8080/mcp # server runs next to VictoriaLogs in the monitoring namespace
+  transport: streamable-http
+  allowPrivateEndpoint: true
