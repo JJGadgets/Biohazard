@@ -121,7 +121,7 @@ every path natively through one HTTPRoute on envoy-internal.
   without it. agent-runner has no runtimeClass knob and the cluster has no
   admission engine, so admission policies are the enforcement point; both are
   API-server built-ins and the cluster enables the MutatingAdmissionPolicy gate
-  in talconfig.yaml.
+  in kube/clusters/biohazard/talos/machineconfig.yaml.j2.
 
 ## Before enabling (out-of-band steps)
 

@@ -63,7 +63,7 @@ kube/
 │   │   ├── flux-repo.yaml       # GitRepository + root Kustomization with global patches
 │   │   └── externalsecret.yaml
 │   ├── config/                  # cluster vars + ExternalSecret manifests
-│   └── talos/                   # talhelper talconfig.yaml + Talos secrets
+│   └── talos/                   # minijinja multi-doc templates + node patches + schematics (Talos 1.14+)
 ├── deploy/
 │   ├── core/                    # cluster-essential components
 │   └── apps/<name>/             # one dir per app
