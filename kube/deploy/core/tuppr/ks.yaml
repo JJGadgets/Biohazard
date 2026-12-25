@@ -1,0 +1,14 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: 1-core-tuppr-app
+  namespace: flux-system
+  labels: &l
+    app.kubernetes.io/name: "tuppr"
+spec:
+  commonMetadata:
+    labels: *l
+  path: ./kube/deploy/core/tuppr/app
+  targetNamespace: "system-upgrade"
+  dependsOn: []

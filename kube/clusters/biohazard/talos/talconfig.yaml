@@ -531,6 +531,21 @@ patches:
 
   - &gvisor "@../../../deploy/core/runtime/gvisor/talos/cri.yaml"
 
+  - &talosAPI | # talos API access; tuppr needs it on every node
+    machine:
+      features:
+        kubernetesTalosAPIAccess:
+          enabled: true
+          allowedRoles:
+            - os:admin
+            - os:operator
+          allowedKubernetesNamespaces:
+            - system-upgrade-controller
+            - talos-backup
+            - code-server
+            - talosctl-image-pull-agent
+            - system-upgrade
+
 controlPlane:
   patches:
     - &apiServerResources |-
@@ -605,20 +620,6 @@ controlPlane:
                         - maxSkew: 3
                           topologyKey: "topology.kubernetes.io/zone"
                           whenUnsatisfiable: ScheduleAnyway
-
-    - &talosAPI |
-      machine:
-        features:
-          kubernetesTalosAPIAccess:
-            enabled: true
-            allowedRoles:
-              - os:admin
-              - os:operator
-            allowedKubernetesNamespaces:
-              - system-upgrade-controller
-              - talos-backup
-              - code-server
-              - talosctl-image-pull-agent
 
     - &MutatingAdmissionPolicy |
       cluster:
