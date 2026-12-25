@@ -22,10 +22,4 @@ spec:
         SECRET_SANDSTORM_PASSWORD: '{{ .SECRET_SANDSTORM_PASSWORD }}'
         Admins.txt: |
           {{ .Admins }}
-        GameUserSettings.ini: |
-          [/Script/ModKit.ModIOClient]
-          bHasUserAcceptedTerms=True
-          AccessToken={{ .SECRET_SANDSTORM_MODIO_TOKEN }}
-          AccessExpiryTime=-1
-          bCachedUserDetails=True
-          CachedUser=(Id=,NameId="",Username="",DateOnline=0,Avatar=(Thumb_50x50="",Thumb_100x100="",Filename="",Original=""),Timezone="",Language="",ProfileUrl="")
+        SECRET_SANDSTORM_MODIO_SECURITY_CODE: '{{ .SECRET_SANDSTORM_MODIO_SECURITY_CODE | default "none" }}' # mod.io security code; one-time use; set "none" after first launch
