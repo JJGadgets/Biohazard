@@ -73,7 +73,7 @@ spec:
                       - |
                         exec 3<>/dev/udp/127.0.0.1/$QUERYPORT || exit 1
                         printf '\377\377\377\377TSource Engine Query\0' >&3 || exit 1
-                        read -t 3 -u 3 resp || exit 1
+                        read -t 3 -u 3 resp || true # bash keeps received bytes when read times out, and A2S responses have no newline delimiter
                         [ -n "$resp" ]
               readiness:
                 <<: *probe

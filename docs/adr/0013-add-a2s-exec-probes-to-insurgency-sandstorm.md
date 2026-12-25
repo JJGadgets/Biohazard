@@ -57,7 +57,7 @@ Out of scope: the autoscaling/scale-to-zero design (ADR-0014), the commented-out
 
 We will serve liveness, readiness, and startup probes for the Insurgency Sandstorm server as **exec probes that send a Steam A2S query** and require a non-empty response byte.
 
-**1. Probe mechanism.** All three probes share ONE exec command, defined once as a YAML anchor and referenced by each probe (minecraft hr.yaml precedent). The command sends an `A2S_INFO` request — the bytes `FF FF FF FF 'T'` followed by `"Source Engine Query\0"` — over a bash `/dev/udp` socket to `127.0.0.1:$QUERYPORT` (the `QUERYPORT: 27131` env var already defined in hr.yaml), bounded by the bash `read -t` timeout (the probe's `timeoutSeconds: 5` bounds the whole probe), and exits 0 only when the server returns a non-empty response byte (first byte `I` 0x49 or `A` 0x41 per the A2S protocol). The exact command shape is an implementation detail; the decision is the mechanism and semantics.
+**1. Probe mechanism.** All three probes share ONE exec command, defined once as a YAML anchor and referenced by each probe (minecraft hr.yaml precedent). The command sends an `A2S_INFO` request — the bytes `FF FF FF FF 'T'` followed by `"Source Engine Query\0"` — over a bash `/dev/udp` socket to `127.0.0.1:$QUERYPORT` (the `QUERYPORT: 27131` env var already defined in hr.yaml), bounded by the bash `read -t` timeout (the probe's `timeoutSeconds: 5` bounds the whole probe), and exits 0 only when at least one response byte was received (first byte `I` 0x49 or `A` 0x41 per the A2S protocol). The command tolerates `read`'s non-zero exit code: bash assigns the bytes it received before the timeout, and binary A2S responses need not contain the newline delimiter that `read` waits for. The exact command shape is an implementation detail; the decision is the mechanism and semantics.
 
 **2. Timing split (one budget per probe role):**
 
@@ -88,7 +88,7 @@ Positive:
 
 Negative or accepted risks:
 
-- **R1 (assumption — must be verified at runtime before merge).** The bash technique of `read -t` with a timeout against a `/dev/udp` file descriptor inside the noble image is the standard approach, but it was only write-verified locally, not run in the actual image. A runtime smoke test of the exact exec command in the pod is required before merge (see Follow-Ups).
+- **R1 (assumption — must be verified at runtime before merge).** The bash technique of `read -t` with a timeout against a `/dev/udp` file descriptor inside the noble image is the standard approach, with `read`'s non-zero exit code tolerated (bash keeps the bytes received before the timeout; binary A2S responses carry no newline delimiter), but it was only write-verified locally, not run in the actual image. A runtime smoke test of the exact exec command in the pod is required before merge (see Follow-Ups).
 - **R2 (assumption).** The probe assumes the server binds its query port on an address reachable from `127.0.0.1` (i.e., `0.0.0.0`). UE4's default bind is `0.0.0.0`, but this was not verified at runtime; the smoke test must confirm it.
 - **False-positive ceiling.** A non-empty response byte proves the query thread answers, not full gameplay health (e.g., a server could answer queries while a map is broken). Accepted: without modifying the stock game server, query response is the strongest available signal, and it matches what server lists and players actually observe.
 - **Exec probe overhead.** Each probe spawns a short-lived process in the container (bounded by `timeoutSeconds: 5`); cost is negligible at these periods.
