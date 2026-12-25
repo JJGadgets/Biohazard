@@ -32,12 +32,12 @@ experimental = true # Cargo backend
 "aqua:kubernetes-sigs/kustomize" = ["5.3.0"]
 "aqua:helm" = ["4.3.3"]
 "aqua:fluxcd/flux2" = ["2.10.2"]
-"aqua:siderolabs/talos" = ["1.13.0"]
-"aqua:budimanjojo/talhelper" = ["3.1.17"]
+"aqua:siderolabs/talos" = ["1.14.9"] # talosctl 1.14.x; pins the cluster Talos target
+"github:mitsuhiko/minijinja" = { version = "3.1.0", version_prefix = "" } # provides minijinja-cli; fallback: "cargo:minijinja-cli" if the github backend ever stops shipping the CLI binary
 "aqua:go-task/task" = ["3.55.0"]
 "aqua:stern" = ["1.35.0"]
 "aqua:cilium/cilium-cli"= ["0.20.3"]
-"aqua:1password/cli" = "latest"
+"aqua:1password/cli" = ["2.44.0"] # exact pin; mise cannot resolve "latest" for this aqua package
 "aqua:restic" = ["0.20.0"]
 "aqua:derailed/k9s" = ["0.60.0"]
 soft-serve = ["0.12.4"]
