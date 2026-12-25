@@ -1,0 +1,39 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: alertmanager
+  namespace: monitoring
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: alertmanager
+  ingress:
+    # Explicit opt-in: only callers labeled egress.home.arpa/alertmanager=allow may use
+    # the internal model API. This is not a cluster-wide allow.
+    - fromEndpoints:
+        - matchLabels:
+            egress.home.arpa/alertmanager: "allow"
+          matchExpressions:
+            - key: io.kubernetes.pod.namespace
+              operator: Exists
+      toPorts:
+        - ports:
+            - port: "9093"
+              protocol: TCP
+---
+apiVersion: "cilium.io/v2"
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: "alertmanager-egress"
+spec:
+  description: "Allow opt-in pods to egress to AlertManager."
+  endpointSelector:
+    matchLabels:
+      egress.home.arpa/alertmanager: "allow"
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: alertmanager
