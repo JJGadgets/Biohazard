@@ -1,4 +1,9 @@
 ---
+# Talos config management: minijinja multi-doc templates + 1Password secrets + talosctl (Talos 1.14).
+# Pipeline: minijinja-cli renders the templates, `op inject` resolves op:// refs, yq decodes base64 CA fields.
+# Secret posture: `op --cache=false run --` wrapper (established repo posture) + `op account get` preconditions.
+# Decision record: docs/adr/0011-migrate-talos-config-from-talhelper-to-minijinja-multidoc.md.
+# Node inventory (hostname -> role + k8s VLAN IP suffix): ange=controlplane/1, charlotte=controlplane/2, chise=controlplane/3, dorothy=worker/5.
 version: "3"
 
 includes:
@@ -8,91 +13,479 @@ includes:
   cluster:
     internal: true
     taskfile: ../cluster
-  # bootstrap:
-  #   internal: true
-  #   taskfile: ../bootstrap
 
 vars:
   C: '{{.C | default "biohazard"}}'
+  TALOS_DIR: "{{.ROOT_DIR}}/kube/clusters/{{.C}}/talos"
+  TALOSCONFIG: "{{.ROOT_DIR}}/kube/clusters/{{.C}}/talos/clusterconfig/talosconfig"
+  GVISOR_PATCH: "{{.ROOT_DIR}}/kube/deploy/core/runtime/gvisor/talos/cri.yaml" # legacy machine.files patch, applied via --config-patch (ADR 0011 decision 5)
+  NODE_LIST: [ange, charlotte, chise, dorothy]
+  # DECODE_PEM: decode base64 CA fields to raw PEM for the new-style cert docs (joryirving/home-ops pattern).
+  DECODE_PEM: >-
+    with(select(has("issuingCA")); .issuingCA[] |= @base64d) |
+    with(select(has("acceptedCAs")); .acceptedCAs[] |= @base64d) |
+    with(select(.issuer | has("privateKey")); .issuer.privateKey |= @base64d)
 
 tasks:
-  run:
-    desc: Decrypt cluster vars from .env to .yaml for talhelper to consume.
-    dir: "/{{.ROOT_DIR}}/kube/clusters/{{.C}}/talos"
+  generate-schematic:
+    desc: Compute the factory schematic id for a node (render-time; ids are deterministic content hashes; add a cache here only if factory rate-limits)
+    silent: true
+    vars:
+      NODE: '{{ or .NODE (fail "Missing NODE variable!") }}'
+      SCHEMATIC_FILE:
+        sh: |
+          case "{{.NODE}}" in
+            iso) echo "{{.TALOS_DIR}}/iso-schematic.yaml" ;;
+            dorothy) echo "{{.TALOS_DIR}}/worker/dorothy-schematic.yaml" ;;
+            ange|charlotte|chise) echo "{{.TALOS_DIR}}/controlplane/schematic.yaml" ;;
+            *) echo "unknown node {{.NODE}}" >&2; exit 1 ;;
+          esac
+    cmds:
+      - curl --silent -X POST --data-binary @{{.SCHEMATIC_FILE}} https://factory.talos.dev/schematics | jq --raw-output .id
+    preconditions:
+      - test -f {{.SCHEMATIC_FILE}}
+      - which curl jq
+
+  render:
+    desc: Render the Talos machine config for a node [NODE=required] [OUT=stdout or a file path]
+    vars:
+      NODE: '{{ or .NODE (fail "Missing NODE variable!") }}'
+      OUT: '{{.OUT | default ""}}'
+      MACHINE_TYPE:
+        sh: |
+          case "{{.NODE}}" in
+            ange|charlotte|chise) echo controlplane ;;
+            dorothy) echo worker ;;
+            *) echo "unknown node {{.NODE}}" >&2; exit 1 ;;
+          esac
+      NODE_SUFFIX:
+        sh: |
+          case "{{.NODE}}" in
+            ange) echo 1 ;;
+            charlotte) echo 2 ;;
+            chise) echo 3 ;;
+            dorothy) echo 5 ;;
+            *) echo "unknown node {{.NODE}}" >&2; exit 1 ;;
+          esac
+      SCHEMATIC:
+        sh: task --silent talos:generate-schematic C={{.C}} NODE={{.NODE}}
+    env:
+      CLUSTER: "{{.C}}"
+      MACHINE_TYPE: "{{.MACHINE_TYPE}}"
+      NODE: "{{.NODE}}"
+      NODE_SUFFIX: "{{.NODE_SUFFIX}}"
+      SCHEMATIC: "{{.SCHEMATIC}}"
+      DECODE_PEM: "{{.DECODE_PEM}}" # go-task vars are not exported to shells; pass through env
+    cmds:
+      - |
+        {{if .OUT}}mkdir -p "$(dirname "{{.OUT}}")";{{end}}
+        TMP_OUT="{{.OUT}}" op --cache=false run -- sh -euo pipefail -c '
+          export $(task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/bootstrap/Taskfile.dist.yaml 1p-vars-env-shell C={{.C}})
+          minijinja-cli {{.TALOS_DIR}}/machineconfig.yaml.j2 | op inject | yq "$DECODE_PEM" | if [ -n "$TMP_OUT" ]; then cat > "$TMP_OUT"; else cat; fi
+        '
+    preconditions:
+      - op account get
+      - test -f {{.TALOS_DIR}}/machineconfig.yaml.j2
+      - which minijinja-cli op talosctl yq jq
+
+  apply-node:
+    desc: Apply the rendered Talos config to a node [NODE=required] [ADDRESS=node] [MODE=auto]
+    prompt: Apply the rendered Talos config to {{.NODE}}? This reconfigures the node and may reboot services.
+    vars:
+      NODE: '{{ or .NODE (fail "Missing NODE variable!") }}'
+      ADDRESS: '{{.ADDRESS | default .NODE}}'
+      MODE: '{{.MODE | default "auto"}}'
+      MACHINE_TYPE:
+        sh: |
+          case "{{.NODE}}" in
+            ange|charlotte|chise) echo controlplane ;;
+            dorothy) echo worker ;;
+            *) echo "unknown node {{.NODE}}" >&2; exit 1 ;;
+          esac
+      NODE_SUFFIX:
+        sh: |
+          case "{{.NODE}}" in
+            ange) echo 1 ;;
+            charlotte) echo 2 ;;
+            chise) echo 3 ;;
+            dorothy) echo 5 ;;
+            *) echo "unknown node {{.NODE}}" >&2; exit 1 ;;
+          esac
+      ROLE_PATCH:
+        sh: |
+          case "{{.MACHINE_TYPE}}" in
+            controlplane) echo "{{.TALOS_DIR}}/controlplane/controlplane.yaml.j2" ;;
+            worker) echo "{{.TALOS_DIR}}/worker/dorothy.yaml.j2" ;; # dorothy is the only worker; add per-node patches as the fleet grows
+          esac
+      SCHEMATIC:
+        sh: task --silent talos:generate-schematic C={{.C}} NODE={{.NODE}}
+      INSECURE_FLAG:
+        sh: |
+          if talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.ADDRESS}} get machineconfig >/dev/null 2>&1; then
+            echo ""
+          elif talosctl --nodes {{.ADDRESS}} version --insecure >/dev/null 2>&1; then
+            echo "--insecure"
+          else
+            echo ""
+          fi
+    env:
+      CLUSTER: "{{.C}}"
+      MACHINE_TYPE: "{{.MACHINE_TYPE}}"
+      NODE: "{{.NODE}}"
+      NODE_SUFFIX: "{{.NODE_SUFFIX}}"
+      SCHEMATIC: "{{.SCHEMATIC}}"
+      DECODE_PEM: "{{.DECODE_PEM}}" # go-task vars are not exported to shells; pass through env
+    cmds:
+      - |
+        set -euo pipefail
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
+        # render the base config AND the role patch inside the op wrapper so both see the 1P cluster vars
+        TMP_DIR="$tmp" op --cache=false run -- sh -euo pipefail -c '
+          export $(task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/bootstrap/Taskfile.dist.yaml 1p-vars-env-shell C={{.C}})
+          minijinja-cli {{.TALOS_DIR}}/machineconfig.yaml.j2 | op inject | yq "$DECODE_PEM" > "$TMP_DIR/base.yaml"
+          minijinja-cli "{{.ROLE_PATCH}}" > "$TMP_DIR/role.yaml" # the role patch carries no secrets, but needs the cluster vars
+        '
+        talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.ADDRESS}} apply-config \
+          --mode {{.MODE}} \
+          --config-patch @"$tmp/role.yaml" \
+          --config-patch @{{.GVISOR_PATCH}} \
+          --file "$tmp/base.yaml" {{.INSECURE_FLAG}}
+    preconditions:
+      - op account get
+      - talosctl config info --talosconfig {{.TALOSCONFIG}}
+      - test -f {{.TALOS_DIR}}/machineconfig.yaml.j2
+      - test -f {{.ROLE_PATCH}}
+      - test -f {{.GVISOR_PATCH}}
+      - which minijinja-cli op talosctl yq jq
+
+  apply-cluster:
+    desc: Apply the rendered Talos config to every node in the inventory (user-invoked; each node prompts)
+    vars:
+      C: '{{.C}}'
+    cmds:
+      - for: { var: NODE_LIST }
+        task: apply-node
+        vars:
+          NODE: "{{.ITEM}}"
+          C: "{{.C}}"
+    preconditions:
+      - talosctl config info --talosconfig {{.TALOSCONFIG}}
+      - test -f {{.TALOSCONFIG}}
+
+  dry-run:
+    desc: Detect config drift with talosctl apply-config --dry-run for every inventory node [NODE=optional single-node override]
+    vars:
+      C: '{{.C}}'
+      NODE: '{{.NODE | default ""}}'
+      DRY_NODES:
+        sh: |
+          if [ -n "{{.NODE}}" ]; then echo "{{.NODE}}"; else echo {{range .NODE_LIST}}{{. }} {{end}}; fi
+    cmds:
+      - |
+        for NODE in {{.DRY_NODES}}; do
+          task --silent talos:apply-dry-node C={{.C}} NODE="$NODE"
+        done
+    preconditions:
+      - talosctl config info --talosconfig {{.TALOSCONFIG}}
+      - which minijinja-cli op talosctl yq jq
+
+  apply-dry-node:
+    # no desc: stays out of --list; invoked by talos:dry-run's loop (internal tasks are not shell-callable)
+    vars:
+      NODE: '{{ or .NODE (fail "Missing NODE variable!") }}'
+      ADDRESS: '{{.ADDRESS | default .NODE}}'
+      MACHINE_TYPE:
+        sh: |
+          case "{{.NODE}}" in
+            ange|charlotte|chise) echo controlplane ;;
+            dorothy) echo worker ;;
+            *) echo "unknown node {{.NODE}}" >&2; exit 1 ;;
+          esac
+      NODE_SUFFIX:
+        sh: |
+          case "{{.NODE}}" in
+            ange) echo 1 ;;
+            charlotte) echo 2 ;;
+            chise) echo 3 ;;
+            dorothy) echo 5 ;;
+            *) echo "unknown node {{.NODE}}" >&2; exit 1 ;;
+          esac
+      ROLE_PATCH:
+        sh: |
+          case "{{.MACHINE_TYPE}}" in
+            controlplane) echo "{{.TALOS_DIR}}/controlplane/controlplane.yaml.j2" ;;
+            worker) echo "{{.TALOS_DIR}}/worker/dorothy.yaml.j2" ;;
+          esac
+      SCHEMATIC:
+        sh: task --silent talos:generate-schematic C={{.C}} NODE={{.NODE}}
+    env:
+      CLUSTER: "{{.C}}"
+      MACHINE_TYPE: "{{.MACHINE_TYPE}}"
+      NODE: "{{.NODE}}"
+      NODE_SUFFIX: "{{.NODE_SUFFIX}}"
+      SCHEMATIC: "{{.SCHEMATIC}}"
+      DECODE_PEM: "{{.DECODE_PEM}}" # go-task vars are not exported to shells; pass through env
+    cmds:
+      - |
+        set -euo pipefail
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
+        # render the base config AND the role patch inside the op wrapper so both see the 1P cluster vars
+        TMP_DIR="$tmp" op --cache=false run -- sh -euo pipefail -c '
+          export $(task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/bootstrap/Taskfile.dist.yaml 1p-vars-env-shell C={{.C}})
+          minijinja-cli {{.TALOS_DIR}}/machineconfig.yaml.j2 | op inject | yq "$DECODE_PEM" > "$TMP_DIR/base.yaml"
+          minijinja-cli "{{.ROLE_PATCH}}" > "$TMP_DIR/role.yaml" # the role patch carries no secrets, but needs the cluster vars
+        '
+        talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.ADDRESS}} apply-config \
+          --dry-run \
+          --mode auto \
+          --config-patch @"$tmp/role.yaml" \
+          --config-patch @{{.GVISOR_PATCH}} \
+          --file "$tmp/base.yaml"
+    preconditions:
+      - op account get
+      - talosctl config info --talosconfig {{.TALOSCONFIG}}
+      - which minijinja-cli op talosctl yq jq
+
+  validate:
+    desc: Validate every node config offline with generated test secrets (no op, no cluster, no factory)
+    silent: true
+    cmds:
+      - |
+        set -euo pipefail
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
+        # Offline validation never touches 1Password: generate test secrets and substitute op:// refs with them.
+        talosctl gen secrets --output-file "$tmp/secrets.yaml"
+        export TRUSTDINFO_TOKEN="$(yq -r '.trustdinfo.token' "$tmp/secrets.yaml")"
+        export SECRETS_BOOTSTRAPTOKEN="$(yq -r '.secrets.bootstraptoken' "$tmp/secrets.yaml")"
+        export SECRETS_SECRETBOXENCRYPTIONSECRET="$(yq -r '.secrets.secretboxencryptionsecret' "$tmp/secrets.yaml")"
+        export CERTS_OS_CRT="$(yq -r '.certs.os.crt' "$tmp/secrets.yaml")"
+        export CERTS_OS_KEY="$(yq -r '.certs.os.key' "$tmp/secrets.yaml")"
+        export CERTS_ETCD_CRT="$(yq -r '.certs.etcd.crt' "$tmp/secrets.yaml")"
+        export CERTS_ETCD_KEY="$(yq -r '.certs.etcd.key' "$tmp/secrets.yaml")"
+        export CERTS_K8S_CRT="$(yq -r '.certs.k8s.crt' "$tmp/secrets.yaml")"
+        export CERTS_K8S_KEY="$(yq -r '.certs.k8s.key' "$tmp/secrets.yaml")"
+        export CERTS_K8SAGGREGATOR_CRT="$(yq -r '.certs.k8saggregator.crt' "$tmp/secrets.yaml")"
+        export CERTS_K8SAGGREGATOR_KEY="$(yq -r '.certs.k8saggregator.key' "$tmp/secrets.yaml")"
+        export CERTS_K8SSERVICEACCOUNT_KEY="$(yq -r '.certs.k8sserviceaccount.key' "$tmp/secrets.yaml")"
+        # Dummy cluster vars stand in for the 1Password .biohazard-vars values (offline validation only).
+        export DNS_CLUSTER=example.internal DNS_MAIN=example.internal DNS_TS=ts.example.internal
+        export IP_CLUSTER_VIP=10.255.255.1 IP_ROUTER_VLAN_K8S=10.69.1.2 IP_ROUTER_VLAN_K8S_CIDR=10.69.1.0/28
+        export IP_ROUTER_VLAN_K8S_PREFIX=10.69.1. IP_ROUTER_VLAN_K8S_LEGACY_PVE_CIDR=10.69.2.0/24
+        export IP_POD_CIDR_V4=10.42.0.0/16 IP_SVC_CIDR_V4=10.43.0.0/16
+        export IP_HERCULES=10.69.1.10 IP_TRUENAS=10.69.1.11
+        export DECODE_PEM='with(select(has("issuingCA")); .issuingCA[] |= @base64d) | with(select(has("acceptedCAs")); .acceptedCAs[] |= @base64d) | with(select(.issuer | has("privateKey")); .issuer.privateKey |= @base64d)'
+        for NODE in {{range .NODE_LIST}}{{. }} {{end}}; do
+          case "$NODE" in
+            ange|charlotte|chise) ROLE=controlplane ;;
+            dorothy) ROLE=worker ;;
+            *) echo "unknown node $NODE" >&2; exit 1 ;;
+          esac
+          case "$NODE" in
+            ange) SUFFIX=1 ;; charlotte) SUFFIX=2 ;; chise) SUFFIX=3 ;; dorothy) SUFFIX=5 ;;
+          esac
+          case "$ROLE" in
+            controlplane) ROLE_PATCH="{{.TALOS_DIR}}/controlplane/controlplane.yaml.j2" ;;
+            worker) ROLE_PATCH="{{.TALOS_DIR}}/worker/dorothy.yaml.j2" ;;
+          esac
+          echo "Validating $NODE ($ROLE)..."
+          CLUSTER={{.C}} MACHINE_TYPE=$ROLE NODE=$NODE NODE_SUFFIX=$SUFFIX SCHEMATIC=validate \
+            minijinja-cli {{.TALOS_DIR}}/machineconfig.yaml.j2 \
+            | python3 -c 'import os,re,sys; t=sys.stdin.read(); sys.stdout.write(re.sub(r"op://[^/\s]+/[^/\s]+/Secrets/([A-Za-z0-9_]+)", lambda m: os.environ[m.group(1).upper()], t))' \
+            | yq "$DECODE_PEM" > "$tmp/$NODE-base.yaml"
+          CLUSTER={{.C}} MACHINE_TYPE=$ROLE NODE=$NODE NODE_SUFFIX=$SUFFIX SCHEMATIC=validate \
+            minijinja-cli "$ROLE_PATCH" > "$tmp/$NODE-role.yaml"
+          # Strict validation excludes the gvisor machine.files patch: .machine.files is a strict error (ADR 0011 decision 5).
+          talosctl machineconfig patch "$tmp/$NODE-base.yaml" --patch @"$tmp/$NODE-role.yaml" \
+            | talosctl validate --strict --mode metal --config /dev/stdin
+          # The gvisor patch is validated separately, non-strict (warnings acceptable, errors are not).
+          talosctl machineconfig patch "$tmp/$NODE-base.yaml" --patch @{{.GVISOR_PATCH}} \
+            | talosctl validate --mode metal --config /dev/stdin
+        done
+        echo "All node configs validated."
+    preconditions:
+      - test -f {{.TALOS_DIR}}/machineconfig.yaml.j2
+      - which minijinja-cli python3 talosctl yq jq
+
+  generate-iso:
+    desc: Download a Talos secureboot ISO for fresh installs [VERSION=v1.14.9]
+    vars:
+      VERSION: '{{.VERSION | default "v1.14.9"}}'
+      ISO_SCHEMATIC:
+        sh: task --silent talos:generate-schematic C={{.C}} NODE=iso
+    cmds:
+      - mkdir -p {{.TALOS_DIR}}/clusterconfig
+      # Secureboot without UKI maps to the .iso suffix (talhelper ImageURLTmpl logic; metal-amd64-secureboot.efi does not exist).
+      - curl -L -o {{.TALOS_DIR}}/clusterconfig/talos-iso-{{.VERSION}}.iso https://factory.talos.dev/image/{{.ISO_SCHEMATIC}}/{{.VERSION}}/metal-amd64-secureboot.iso
+    preconditions:
+      - which curl jq
+
+  upgrade-node:
+    desc: Upgrade Talos on a single node (drain -> upgrade -> uncordon -> Ceph wait) [NODE=required] [IMAGE=optional installer image]
+    prompt: Drain, upgrade, and reboot {{.NODE}}? The node leaves the cluster until the upgrade completes.
+    # The first 1.13 -> 1.14 jump must pass IMAGE explicitly: the live 1.13 config has no UnattendedInstallConfig to read from.
+    vars:
+      NODE: '{{ or .NODE (fail "Missing NODE variable!") }}'
+      IMAGE: '{{.IMAGE | default ""}}'
+      TALOS_IMAGE:
+        sh: |
+          if [ -n "{{.IMAGE}}" ]; then
+            echo "{{.IMAGE}}"
+            exit 0
+          fi
+          talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.NODE}} get machineconfig --output=jsonpath='{.spec}' \
+            | yq eval-all --exit-status --no-doc '[select(.kind == "UnattendedInstallConfig") | .installer.image] | .[0]'
+    cmds:
+      - kubectl drain --delete-emptydir-data --ignore-daemonsets --timeout 0 --skip-wait-for-delete-timeout 1 --grace-period 60 --chunk-size 0 --disable-eviction --pod-selector rook_cluster!=rook-ceph {{.NODE}}
+      - sleep 60 # let stuff shutdown properly
+      - talosctl upgrade --reboot-mode powercycle --debug --nodes {{.NODE}} --image "{{.TALOS_IMAGE}}"
+      - kubectl uncordon {{.NODE}}
+      - kubectl wait --timeout=3600s --for=jsonpath=.status.ceph.health=HEALTH_OK cephcluster --all --all-namespaces
+    preconditions:
+      - talosctl config info --talosconfig {{.TALOSCONFIG}}
+      - talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.NODE}} get machineconfig
+      - which kubectl talosctl yq
+
+  rotate-talosconfig:
+    desc: Regenerate the local talosconfig from existing 1P secrets (never regenerates cluster PKI) [APPLY=false]
+    vars:
+      APPLY: '{{.APPLY | default "false"}}'
+      NODE: '{{.NODE | default ""}}'
+      ENDPOINT: '{{.ENDPOINT | default ""}}'
+      DNS_CLUSTER:
+        sh: op read "op://{{.C}}/.{{.C}}-vars/DNS_CLUSTER"
+    env:
+      DECODE_PEM: "{{.DECODE_PEM}}" # go-task vars are not exported to shells; pass through env
+    cmds:
+      - |
+        set -euo pipefail
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
+        node="{{.NODE}}"
+        endpoint="{{.ENDPOINT}}"
+        if [ -z "$node" ]; then
+          node="$(talosctl --talosconfig {{.TALOSCONFIG}} config info --output json 2>/dev/null | jq --raw-output '.nodes[0] // .endpoints[0]' || true)"
+        fi
+        if [ -z "$endpoint" ]; then
+          endpoint="$(talosctl --talosconfig {{.TALOSCONFIG}} config info --output json 2>/dev/null | jq --raw-output '.endpoints[0] // .nodes[0]' || true)"
+        fi
+        if [ -z "$node" ] || [ "$node" = "null" ] || [ -z "$endpoint" ] || [ "$endpoint" = "null" ]; then
+          echo "Unable to determine node/endpoint; pass NODE=<node> ENDPOINT=<endpoint>" >&2
+          exit 1
+        fi
+        TMP_DIR="$tmp" op --cache=false run -- sh -euo pipefail -c '
+          export $(task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/bootstrap/Taskfile.dist.yaml 1p-vars-env-shell C={{.C}})
+          CLUSTER={{.C}} MACHINE_TYPE=controlplane NODE=ange NODE_SUFFIX=1 SCHEMATIC=validate minijinja-cli {{.TALOS_DIR}}/machineconfig.yaml.j2 | op inject | yq "$DECODE_PEM" > "$TMP_DIR/controlplane.yaml"
+        '
+        # Extract the existing cluster PKI from the rendered control-plane config; nothing is regenerated.
+        talosctl gen secrets --from-controlplane-config "$tmp/controlplane.yaml" --output-file "$tmp/secrets.yaml" --force
+        talosctl gen config {{.C}} "https://c.{{.DNS_CLUSTER}}:6443" --with-secrets "$tmp/secrets.yaml" --output-types talosconfig --output "$tmp/talosconfig" --force
+        talosctl --talosconfig "$tmp/talosconfig" config endpoint "$endpoint"
+        talosctl --talosconfig "$tmp/talosconfig" config node "$node"
+        talosctl --talosconfig "$tmp/talosconfig" --nodes "$node" get machinetypes
+        if [ "{{.APPLY}}" = "true" ]; then
+          mkdir -p {{.TALOS_DIR}}/clusterconfig
+          backup="{{.TALOSCONFIG}}.$(date +%Y%m%d%H%M%S).bak"
+          cp {{.TALOSCONFIG}} "$backup" 2>/dev/null || true
+          cp "$tmp/talosconfig" {{.TALOSCONFIG}}
+          echo "Rotated {{.TALOSCONFIG}}; backup: $backup"
+        else
+          echo "Validated the regenerated talosconfig for {{.C}} against $node. Re-run with APPLY=true to replace {{.TALOSCONFIG}}."
+        fi
+    preconditions:
+      - op account get
+      - test -f {{.TALOS_DIR}}/machineconfig.yaml.j2
+      - which jq minijinja-cli op talosctl yq
+
+  gensecret:
+    desc: "DANGER: generate NEW Talos secrets and push them to 1Password - for FUTURE rotations only; the live cluster PKI must not be recreated casually"
+    prompt: This generates brand-new Talos secrets. The existing .biohazard-talos 1Password item holds the LIVE cluster PKI - recreating it breaks the cluster. Continue?
     vars:
       C: '{{ or .C (fail "Missing C environment variable for cluster!") }}'
-    # dotenv:
-    #   - "/{{.ROOT_DIR}}/.taskfiles/talos/talhelper-secrets-1p.env"
-    env:
-      cluster_id: "op://{{.C}}/.{{.C}}-talos/Secrets/cluster_id"
-      cluster_secret: "op://{{.C}}/.{{.C}}-talos/Secrets/cluster_secret"
-      secrets_bootstraptoken: "op://{{.C}}/.{{.C}}-talos/Secrets/secrets_bootstraptoken"
-      secrets_secretboxencryptionsecret: "op://{{.C}}/.{{.C}}-talos/Secrets/secrets_secretboxencryptionsecret"
-      trustdinfo_token: "op://{{.C}}/.{{.C}}-talos/Secrets/trustdinfo_token"
-      certs_etcd_crt: "op://{{.C}}/.{{.C}}-talos/Secrets/certs_etcd_crt"
-      certs_etcd_key: "op://{{.C}}/.{{.C}}-talos/Secrets/certs_etcd_key"
-      certs_k8s_crt: "op://{{.C}}/.{{.C}}-talos/Secrets/certs_k8s_crt"
-      certs_k8s_key: "op://{{.C}}/.{{.C}}-talos/Secrets/certs_k8s_key"
-      certs_k8saggregator_crt: "op://{{.C}}/.{{.C}}-talos/Secrets/certs_k8saggregator_crt"
-      certs_k8saggregator_key: "op://{{.C}}/.{{.C}}-talos/Secrets/certs_k8saggregator_key"
-      certs_k8sserviceaccount_key: "op://{{.C}}/.{{.C}}-talos/Secrets/certs_k8sserviceaccount_key"
-      certs_os_crt: "op://{{.C}}/.{{.C}}-talos/Secrets/certs_os_crt"
-      certs_os_key: "op://{{.C}}/.{{.C}}-talos/Secrets/certs_os_key"
     cmds:
-      - pwd 1>&2
-      - op user get --me 1>&2 # check signin status, fail if not signed in
-      - op --cache=false run -- task --taskfile /{{.ROOT_DIR}}/.taskfiles/bootstrap/Taskfile.dist.yaml 1p-vars-env-run C={{.C}} -- talhelper {{.CLI_ARGS}}
+      - |
+        set -euo pipefail
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
+        op user get --me # check signin status, fail if not signed in
+        talosctl gen secrets --output-file "$tmp/secrets.yaml"
+        # build the 14 field arguments once; values are single-line tokens from the generated secrets
+        set -- \
+          Secrets.cluster_id="$(yq -r '.cluster.id' "$tmp/secrets.yaml")" \
+          Secrets.cluster_secret="$(yq -r '.cluster.secret' "$tmp/secrets.yaml")" \
+          Secrets.secrets_bootstraptoken="$(yq -r '.secrets.bootstraptoken' "$tmp/secrets.yaml")" \
+          Secrets.secrets_secretboxencryptionsecret="$(yq -r '.secrets.secretboxencryptionsecret' "$tmp/secrets.yaml")" \
+          Secrets.trustdinfo_token="$(yq -r '.trustdinfo.token' "$tmp/secrets.yaml")" \
+          Secrets.certs_etcd_crt="$(yq -r '.certs.etcd.crt' "$tmp/secrets.yaml")" \
+          Secrets.certs_etcd_key="$(yq -r '.certs.etcd.key' "$tmp/secrets.yaml")" \
+          Secrets.certs_k8s_crt="$(yq -r '.certs.k8s.crt' "$tmp/secrets.yaml")" \
+          Secrets.certs_k8s_key="$(yq -r '.certs.k8s.key' "$tmp/secrets.yaml")" \
+          Secrets.certs_k8saggregator_crt="$(yq -r '.certs.k8saggregator.crt' "$tmp/secrets.yaml")" \
+          Secrets.certs_k8saggregator_key="$(yq -r '.certs.k8saggregator.key' "$tmp/secrets.yaml")" \
+          Secrets.certs_k8sserviceaccount_key="$(yq -r '.certs.k8sserviceaccount.key' "$tmp/secrets.yaml")" \
+          Secrets.certs_os_crt="$(yq -r '.certs.os.crt' "$tmp/secrets.yaml")" \
+          Secrets.certs_os_key="$(yq -r '.certs.os.key' "$tmp/secrets.yaml")"
+        # op has no title uniqueness: create would duplicate the item and break op:// title refs; edit the existing item in place instead
+        if op item get --vault "{{.C}}" ".{{.C}}-talos" >/dev/null 2>&1; then
+          op item edit --vault "{{.C}}" ".{{.C}}-talos" "$@"
+        else
+          op item create --category=PASSWORD --title=".{{.C}}-talos" --vault="{{.C}}" "$@"
+        fi
+    preconditions:
+      - which op talosctl yq
 
   bootstrap:
     aliases: [bs]
-    desc: Runs all bootstrap related tasks.
-    dir: "/{{.ROOT_DIR}}/kube/clusters/{{.C}}/talos"
+    desc: Bootstrap a fresh control plane (render config + talosconfig, apply insecure, bootstrap, kubeconfig) [IP=required] [HOST=required]
+    dir: "{{.ROOT_DIR}}/kube/clusters/{{.C}}/talos"
     vars:
       C: '{{ or .C (fail "Missing C environment variable for cluster!") }}'
       IP: '{{ or .IP (fail "Missing IP environment variable!") }}'
       HOST: '{{ or .HOST (fail "Missing HOST environment variable!") }}'
-    cmds:
-      - task: genconfig
-        vars:
-          C: '{{ or .C (fail "Missing C environment variable for cluster!") }}'
-      - talosctl apply-config --insecure --endpoints {{.IP}} --nodes {{.IP}} --file /{{.ROOT_DIR}}/kube/clusters/{{.C}}/talos/clusterconfig/{{.C}}-{{.HOST}}.yaml
-      - until talosctl bootstrap --talosconfig /{{.ROOT_DIR}}/kube/clusters/{{.C}}/talos/clusterconfig/talosconfig --endpoints {{.IP}} --nodes {{.IP}} --context {{.C}} ; do sleep 1; done
-      - until talosctl kubeconfig --talosconfig /{{.ROOT_DIR}}/kube/clusters/{{.C}}/talos/clusterconfig/talosconfig --endpoints {{.IP}} --nodes {{.IP}} --context {{.C}} ; do sleep 1; done
-      - |
-        sed -i 's/current-context: admin@.*/current-context: admin@{{.C}}/g' ~/.kube/config || true
-      # - task: cilium-bootstrap-apply
-      #   vars:
-      #     C: '{{.C | default "biohazard"}}'
-      # - task: cluster:cluster-init-config
-      #   vars:
-      #     C: '{{.C | default "biohazard"}}'
-      #     APPLY: "1"
-
-  gensecret:
-    desc: Generate secrets and push to 1Password
-    dir: "/{{.ROOT_DIR}}/kube/clusters/{{.C}}/talos"
-    vars:
-      C: '{{ or .C (fail "Missing C environment variable for cluster!") }}'
-    cmds:
-      - op user get --me # check signin status, fail if not signed in
-      - export $(talhelper gensecret | yq --input-format yaml --output-format shell | sed -e 's/\'$//g' -e 's/=\'/=/g'); op item create --category=PASSWORD --title='.{{.C}}-talos' --vault='{{.C}}' --generate-password='64,letters,digits,symbols' Secrets.cluster_id[password]="$cluster_id" Secrets.cluster_secret[password]="$cluster_secret" Secrets.secrets_bootstraptoken[password]="$secrets_bootstraptoken" Secrets.secrets_secretboxencryptionsecret[password]="$secrets_secretboxencryptionsecret" Secrets.trustdinfo_token[password]="$trustdinfo_token" Secrets.certs_etcd_crt[password]="$certs_etcd_crt" Secrets.certs_etcd_key[password]="$certs_etcd_key" Secrets.certs_k8s_crt[password]="$certs_k8s_crt" Secrets.certs_k8s_key[password]="$certs_k8s_key" Secrets.certs_k8saggregator_crt[password]="$certs_k8saggregator_crt" Secrets.certs_k8saggregator_key[password]="$certs_k8saggregator_key" Secrets.certs_k8sserviceaccount_key[password]="$certs_k8sserviceaccount_key" Secrets.certs_os_crt[password]="$certs_os_crt" Secrets.certs_os_key[password]="$certs_os_key" # TODO: this is a fish command, check if it works on Task's sh interpreter
-
-  upgrade:
-    aliases: [up]
-    desc: Upgrade a node
-    vars:
-      C: '{{ or .C (fail "Missing C environment variable for cluster!") }}'
-      NODE: '{{ or .NODE (fail "Missing `NODE` environment variable!") }}'
-      VERSION: '{{ or .VERSION (fail "Missing `VERSION` environment variable!") }}'
-      DNS_CLUSTER:
+      NODE_SUFFIX:
         sh: |
-          op read "op://{{.C}}/.{{.C}}-vars/DNS_CLUSTER"
+          case "{{.HOST}}" in
+            ange) echo 1 ;;
+            charlotte) echo 2 ;;
+            chise) echo 3 ;;
+            dorothy) echo 5 ;;
+            *) echo "unknown host {{.HOST}}" >&2; exit 1 ;;
+          esac
+      DNS_CLUSTER:
+        sh: op read "op://{{.C}}/.{{.C}}-vars/DNS_CLUSTER"
+      SCHEMATIC:
+        sh: task --silent talos:generate-schematic C={{.C}} NODE={{.HOST}}
+    env:
+      CLUSTER: "{{.C}}"
+      MACHINE_TYPE: controlplane
+      NODE: "{{.HOST}}"
+      NODE_SUFFIX: "{{.NODE_SUFFIX}}"
+      SCHEMATIC: "{{.SCHEMATIC}}"
+      DECODE_PEM: "{{.DECODE_PEM}}" # go-task vars are not exported to shells; pass through env
     cmds:
-      - kubectl drain --delete-emptydir-data --ignore-daemonsets --timeout 0 --skip-wait-for-delete-timeout 1 --grace-period 60 --chunk-size 0 --disable-eviction --pod-selector rook_cluster!=rook-ceph {{.NODE}}
-      - sleep 60 # let stuff shutdown properly
-      - talosctl upgrade --reboot-mode powercycle --debug --nodes {{.NODE}} --image "$(task t:run C={{.C}} -- genurl installer --node {{.NODE}}.{{.DNS_CLUSTER}} --secure-boot --version {{.VERSION}} 2>/dev/null)"
-      - kubectl uncordon {{.NODE}}
-      - kubectl wait --timeout=3600s --for=jsonpath=.status.ceph.health=HEALTH_OK cephcluster --all --all-namespaces
+      - |
+        set -euo pipefail
+        mkdir -p clusterconfig
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
+        TMP_DIR="$tmp" op --cache=false run -- sh -euo pipefail -c '
+          export $(task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/bootstrap/Taskfile.dist.yaml 1p-vars-env-shell C={{.C}})
+          minijinja-cli {{.TALOS_DIR}}/machineconfig.yaml.j2 | op inject | yq "$DECODE_PEM" > "$TMP_DIR/base.yaml"
+          minijinja-cli {{.TALOS_DIR}}/controlplane/controlplane.yaml.j2 > "$TMP_DIR/role.yaml"
+          talosctl gen secrets --from-controlplane-config "$TMP_DIR/base.yaml" --output-file "$TMP_DIR/secrets.yaml" --force
+          talosctl gen config {{.C}} "https://c.{{.DNS_CLUSTER}}:6443" --with-secrets "$TMP_DIR/secrets.yaml" --output-types talosconfig --output clusterconfig/talosconfig --force
+        '
+        talosctl --talosconfig clusterconfig/talosconfig config endpoint {{.IP}}
+        talosctl --talosconfig clusterconfig/talosconfig config node {{.IP}}
+        talosctl apply-config --insecure --endpoints {{.IP}} --nodes {{.IP}} --file "$tmp/base.yaml" --config-patch @"$tmp/role.yaml" --config-patch @{{.GVISOR_PATCH}}
+        until talosctl bootstrap --talosconfig clusterconfig/talosconfig --endpoints {{.IP}} --nodes {{.IP}} --context {{.C}} ; do sleep 1; done
+        until talosctl kubeconfig --talosconfig clusterconfig/talosconfig --endpoints {{.IP}} --nodes {{.IP}} --context {{.C}} ; do sleep 1; done
+        sed -i 's/current-context: admin@.*/current-context: admin@{{.C}}/g' ~/.kube/config || true
+    preconditions:
+      - op account get
+      - which minijinja-cli op talosctl yq jq
 
   reboot:
     desc: Drain target node and `talosctl reboot`, then uncordon rebooted node. Based on Kubernetes InternalIP. Assumes only 1 IP in InternalIP, and the IP known to Kubernetes is the same used by `talosctl`.
@@ -107,77 +500,3 @@ tasks:
   reboot-all:
     cmds:
       - for i in $(kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'); do task talos:reboot NODE="$i"; done
-
-  # join-systemd: # TODO: unused, may not work
-  #   desc: Bootstrap worker nodes running fat systemd distros to join a Talos cluster
-  #   summary: |
-  #     - See https://github.com/siderolabs/talos/issues/3990 for more info.
-  #     - ensure you do the configuration that's in kubernetes/bootstrap/talos/patches/global manually!
-  #       especially the machine-network and machine-files ones!
-  #   prompt: Wipe existing K8S install from worker node and re-initialize? Will also cause a reboot!
-  #   vars:
-  #     SSH: 'ssh -t {{ or .SSH_HOST (fail "Missing SSH_HOST environment variable!") }} -p {{.SSH_PORT | default "22"}}'
-  #     TALOS: 'talosctl -n {{ or .CP_HOST (fail "Missing CP_HOST environment variable!") }}'
-  #   env:
-  #     TMPDIR:
-  #       sh: mktemp -d
-  #     CLUSTER_DOMAIN:
-  #       sh: 'talosctl -n {{ or .CP_HOST (fail "Missing CP_HOST environment variable!") }} get kubeletconfig -o jsonpath="{.spec.clusterDomain}"'
-  #     CLUSTER_DNS:
-  #       sh: 'talosctl -n {{ or .CP_HOST (fail "Missing CP_HOST environment variable!") }} get kubeletconfig -o jsonpath="{.spec.clusterDNS}"'
-  #     SOCKET_PATH: /var/run/containerd/containerd.sock
-  #   preconditions:
-  #     - 'talosctl --nodes {{ or .CP_HOST (fail "Missing CP_HOST environment variable!") }} get machineconfig'
-  #     - 'ssh {{ or .SSH_HOST (fail "Missing SSH_HOST environment variable!") }} -o ConnectTimeout=1 "exit 0"'
-  #     - 'which kubectl talosctl ssh'
-  #   cmds:
-  #     # remove existing
-  #     - cmd: >
-  #         {{.SSH}} 'systemctl is-active kubelet.service containerd.service 1>/dev/null && sudo systemctl disable kubelet.service containerd.service && sudo reboot && sleep 10'
-  #       ignore_error: true
-  #     - until {{.SSH}} -o ConnectTimeout=1 'exit 0'; do sleep 5; done
-  #     - >
-  #       {{.SSH}} 'sudo find /var/lib/containerd/io.containerd.snapshotter.v1.btrfs/snapshots/ -maxdepth 1 -type d -exec btrfs subvolume delete {} \; ; sudo rm -rf /var/local/openebs /etc/kubernetes /etc/cni /var/lib/cni /opt/cni /var/lib/containerd /var/lib/kubelet'
-  #     # copy files from talos cluster
-  #     - >
-  #       {{.TALOS}} cat /etc/kubernetes/kubeconfig-kubelet > "$TMPDIR/kubelet.conf"
-  #     - >
-  #       {{.TALOS}} cat /etc/kubernetes/bootstrap-kubeconfig > "$TMPDIR/bootstrap-kubelet.conf"
-  #     - >
-  #       {{.TALOS}} cat /etc/kubernetes/pki/ca.crt > $TMPDIR/ca.crt
-  #     - >
-  #       sed -i "/server:/ s|:.*|: https://192.168.20.2:6443|g" "$TMPDIR/kubelet.conf" "$TMPDIR/bootstrap-kubelet.conf"
-  #     - |
-  #       cat > "$TMPDIR/var-lib-kubelet-config.yaml" <<EOT
-  #       kind: KubeletConfiguration
-  #       apiVersion: kubelet.config.k8s.io/v1beta1
-  #       authentication:
-  #         anonymous:
-  #           enabled: false
-  #         webhook:
-  #           enabled: true
-  #         x509:
-  #           clientCAFile: /etc/kubernetes/pki/ca.crt
-  #       authorization:
-  #         mode: Webhook
-  #       clusterDomain: "$CLUSTER_DOMAIN"
-  #       clusterDNS: $CLUSTER_DNS
-  #       runtimeRequestTimeout: "0s"
-  #       cgroupDriver: systemd
-  #       containerRuntimeEndpoint: unix:/$SOCKET_PATH
-  #       EOT
-  #     - |
-  #       cat > "$TMPDIR/kubelet.service.override.conf" <<EOT
-  #       [Service]
-  #       Environment="KUBELET_ARGS=--bootstrap-kubeconfig=/etc/kubernetes/bootstrap-kubelet.conf --kubeconfig=/etc/kubernetes/kubelet.conf --config=/var/lib/kubelet/config.yaml --fail-swap-on=false"
-  #       EOT
-  #     - scp -r "$TMPDIR" "nas.servers.internal:$TMPDIR"
-  #     - >
-  #       {{.SSH}} "sudo mkdir -p /etc/kubernetes/pki /var/lib/kubelet /etc/systemd/system/kubelet.service.d/ &&
-  #         sudo mv $TMPDIR/kubelet.conf /etc/kubernetes/kubelet.conf &&
-  #         sudo mv $TMPDIR/bootstrap-kubelet.conf /etc/kubernetes/bootstrap-kubelet.conf &&
-  #         sudo mv $TMPDIR/ca.crt /etc/kubernetes/pki/ca.crt &&
-  #         sudo mv $TMPDIR/var-lib-kubelet-config.yaml /var/lib/kubelet/config.yaml &&
-  #         sudo mv $TMPDIR/kubelet.service.override.conf /etc/systemd/system/kubelet.service.d/override.conf &&
-  #         sudo systemctl daemon-reload &&
-  #         sudo systemctl enable --now containerd.service kubelet.service"
