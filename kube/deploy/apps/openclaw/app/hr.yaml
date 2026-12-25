@@ -399,12 +399,15 @@ spec:
         openclaw-exec-deploy-llm:
           type: Role
           rules:
-            - apiGroups: [""]
-              resources: ["pods/exec"]
-              verbs: ["create"]
-            - apiGroups: ["apps"]
-              resources: ["deployments"]
-              verbs: ["patch", "update"]
+            # - apiGroups: [""]
+            #   resources: ["pods/exec"]
+            #   verbs: ["create"]
+            # - apiGroups: ["apps"]
+            #   resources: ["deployments"]
+            #   verbs: ["patch", "update"]
+            - apiGroups: ["cilium.io"]
+              resources: ["ciliumnetworkpolicies"] # agent can view its own netpols
+              verbs: ["get", "list", "watch"]
       bindings:
         openclaw-exec-deploy-llm:
           type: RoleBinding
