@@ -4,6 +4,8 @@
 # Secret posture: `op --cache=false run --` wrapper (established repo posture) + `op account get` preconditions.
 # Decision record: docs/adr/0011-migrate-talos-config-from-talhelper-to-minijinja-multidoc.md.
 # Node inventory (hostname -> role + k8s VLAN IP suffix): ange=controlplane/1, charlotte=controlplane/2, chise=controlplane/3, dorothy=worker/5.
+# Secrets: op:// refs are hardcoded to the biohazard vault/item; C≠biohazard is unsupported for secrets (multi-cluster secrets need a future change).
+# Audit F5: minijinja strict-mode errors dump the full env to stderr; render/apply failures may print env VALUES — never paste render error output into shared logs.
 version: "3"
 
 includes:
@@ -41,13 +43,26 @@ tasks:
             *) echo "unknown node {{.NODE}}" >&2; exit 1 ;;
           esac
     cmds:
-      - curl --silent -X POST --data-binary @{{.SCHEMATIC_FILE}} https://factory.talos.dev/schematics | jq --raw-output .id
+      - |
+        set -o pipefail
+        # audit F2: fail fast on transport errors and validate the factory id shape; every SCHEMATIC consumer gets the id from this task
+        id="$(curl --silent --show-error --fail -X POST --data-binary @{{.SCHEMATIC_FILE}} https://factory.talos.dev/schematics | jq --raw-output .id)" || { echo "factory schematic request failed" >&2; exit 1; }
+        printf '%s' "$id" | grep -qE '^[a-f0-9]{64}$' || { echo "factory returned an invalid schematic id" >&2; exit 1; }
+        printf '%s\n' "$id"
     preconditions:
       - test -f {{.SCHEMATIC_FILE}}
       - which curl jq
 
+  check-cluster-env:
+    # no desc: hidden helper; audit F4: validate env value shapes before rendering so 1P values with newlines or bad shapes cannot inject config docs
+    cmds:
+      - |
+        python3 -c 'import os,re,sys; shapes={"DNS_CLUSTER":"^[a-z0-9.-]+$","DNS_MAIN":"^[a-z0-9.-]+$","DNS_TS":"^[a-z0-9.-]+$","IP_CLUSTER_VIP":"^([0-9]{1,3}[.]){3}[0-9]{1,3}$","IP_ROUTER_VLAN_K8S":"^([0-9]{1,3}[.]){3}[0-9]{1,3}$","IP_HERCULES":"^([0-9]{1,3}[.]){3}[0-9]{1,3}$","IP_TRUENAS":"^([0-9]{1,3}[.]){3}[0-9]{1,3}$","IP_ROUTER_VLAN_K8S_PREFIX":"^([0-9]{1,3}[.]){3}$","IP_POD_CIDR_V4":"^([0-9]{1,3}[.]){3}[0-9]{1,3}/[0-9]{1,2}$","IP_SVC_CIDR_V4":"^([0-9]{1,3}[.]){3}[0-9]{1,3}/[0-9]{1,2}$","IP_ROUTER_VLAN_K8S_CIDR":"^([0-9]{1,3}[.]){3}[0-9]{1,3}/[0-9]{1,2}$","IP_ROUTER_VLAN_K8S_LEGACY_PVE_CIDR":"^([0-9]{1,3}[.]){3}[0-9]{1,3}/[0-9]{1,2}$","NODE":"^(ange|charlotte|chise|dorothy)$","NODE_SUFFIX":"^[0-9]+$","MACHINE_TYPE":"^(controlplane|worker)$","SCHEMATIC":"^([a-f0-9]{64}|validate)$"}; bad=[n for n in shapes if not re.match(shapes[n], os.environ.get(n,""))]; sys.exit("invalid env value shape: "+",".join(bad)) if bad else None'
+    preconditions:
+      - which python3
+
   render:
-    desc: Render the Talos machine config for a node [NODE=required] [OUT=stdout or a file path]
+    desc: Render the Talos machine config for a node [NODE=required] [OUT=stdout or a file under clusterconfig/ — rendered output contains live PKI, never write it elsewhere]
     vars:
       NODE: '{{ or .NODE (fail "Missing NODE variable!") }}'
       OUT: '{{.OUT | default ""}}'
@@ -76,11 +91,20 @@ tasks:
       NODE_SUFFIX: "{{.NODE_SUFFIX}}"
       SCHEMATIC: "{{.SCHEMATIC}}"
       DECODE_PEM: "{{.DECODE_PEM}}" # go-task vars are not exported to shells; pass through env
+    # audit F5: minijinja strict errors dump env VALUES to stderr on failure; do not paste render error output into shared logs
     cmds:
       - |
-        {{if .OUT}}mkdir -p "$(dirname "{{.OUT}}")";{{end}}
+        {{if .OUT}}mkdir -p "{{.TALOS_DIR}}/clusterconfig" "$(dirname "{{.OUT}}")"
+        # audit F1: rendered output contains live PKI; OUT must resolve under clusterconfig/
+        OUT_DIR_ABS="$(cd "$(dirname "{{.OUT}}")" && pwd -P)"
+        TALOS_CC_ABS="$(cd "{{.TALOS_DIR}}/clusterconfig" && pwd -P)"
+        case "$OUT_DIR_ABS/" in
+          "$TALOS_CC_ABS"/*) ;;
+          *) echo "refusing OUT: rendered files contain live PKI; write under {{.TALOS_DIR}}/clusterconfig/ (the default location)" >&2; exit 1 ;;
+        esac{{end}}
         TMP_OUT="{{.OUT}}" op --cache=false run -- sh -euo pipefail -c '
           export $(task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/bootstrap/Taskfile.dist.yaml 1p-vars-env-shell C={{.C}})
+          task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/talos/Taskfile.dist.yaml check-cluster-env # audit F4: reject malformed env values before rendering
           minijinja-cli {{.TALOS_DIR}}/machineconfig.yaml.j2 | op inject | yq "$DECODE_PEM" | if [ -n "$TMP_OUT" ]; then cat > "$TMP_OUT"; else cat; fi
         '
     preconditions:
@@ -143,6 +167,7 @@ tasks:
         # render the base config AND the role patch inside the op wrapper so both see the 1P cluster vars
         TMP_DIR="$tmp" op --cache=false run -- sh -euo pipefail -c '
           export $(task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/bootstrap/Taskfile.dist.yaml 1p-vars-env-shell C={{.C}})
+          task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/talos/Taskfile.dist.yaml check-cluster-env # audit F4: reject malformed env values before rendering
           minijinja-cli {{.TALOS_DIR}}/machineconfig.yaml.j2 | op inject | yq "$DECODE_PEM" > "$TMP_DIR/base.yaml"
           minijinja-cli "{{.ROLE_PATCH}}" > "$TMP_DIR/role.yaml" # the role patch carries no secrets, but needs the cluster vars
         '
@@ -234,6 +259,7 @@ tasks:
         # render the base config AND the role patch inside the op wrapper so both see the 1P cluster vars
         TMP_DIR="$tmp" op --cache=false run -- sh -euo pipefail -c '
           export $(task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/bootstrap/Taskfile.dist.yaml 1p-vars-env-shell C={{.C}})
+          task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/talos/Taskfile.dist.yaml check-cluster-env # audit F4: reject malformed env values before rendering
           minijinja-cli {{.TALOS_DIR}}/machineconfig.yaml.j2 | op inject | yq "$DECODE_PEM" > "$TMP_DIR/base.yaml"
           minijinja-cli "{{.ROLE_PATCH}}" > "$TMP_DIR/role.yaml" # the role patch carries no secrets, but needs the cluster vars
         '
@@ -328,24 +354,30 @@ tasks:
     # The first 1.13 -> 1.14 jump must pass IMAGE explicitly: the live 1.13 config has no UnattendedInstallConfig to read from.
     vars:
       NODE: '{{ or .NODE (fail "Missing NODE variable!") }}'
-      IMAGE: '{{.IMAGE | default ""}}'
-      TALOS_IMAGE:
-        sh: |
-          if [ -n "{{.IMAGE}}" ]; then
-            echo "{{.IMAGE}}"
-            exit 0
-          fi
-          talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.NODE}} get machineconfig --output=jsonpath='{.spec}' \
-            | yq eval-all --exit-status --no-doc '[select(.kind == "UnattendedInstallConfig") | .installer.image] | .[0]'
+    env:
+      NODE_INPUT: "{{.NODE}}"
+      IMAGE_INPUT: "{{.IMAGE}}"
     cmds:
-      - kubectl drain --delete-emptydir-data --ignore-daemonsets --timeout 0 --skip-wait-for-delete-timeout 1 --grace-period 60 --chunk-size 0 --disable-eviction --pod-selector rook_cluster!=rook-ceph {{.NODE}}
-      - sleep 60 # let stuff shutdown properly
-      - talosctl upgrade --reboot-mode powercycle --debug --nodes {{.NODE}} --image "{{.TALOS_IMAGE}}"
-      - kubectl uncordon {{.NODE}}
-      - kubectl wait --timeout=3600s --for=jsonpath=.status.ceph.health=HEALTH_OK cephcluster --all --all-namespaces
+      - |
+        set -euo pipefail
+        # audit F6: NODE and IMAGE are validated as data via env, never as shell-templated code
+        case "$NODE_INPUT" in
+          ange|charlotte|chise|dorothy) ;;
+          *) echo "unknown node: must be ange, charlotte, chise, or dorothy" >&2; exit 1 ;;
+        esac
+        image="$IMAGE_INPUT"
+        if [ -z "$image" ]; then
+          image="$(talosctl --talosconfig {{.TALOSCONFIG}} --nodes "$NODE_INPUT" get machineconfig --output=jsonpath='{.spec}' | yq eval-all --exit-status --no-doc '[select(.kind == "UnattendedInstallConfig") | .installer.image] | .[0]')"
+        else
+          printf '%s' "$image" | grep -qE '^[A-Za-z0-9./:_-]+$' || { echo "IMAGE is not a valid registry reference shape" >&2; exit 1; }
+        fi
+        kubectl drain --delete-emptydir-data --ignore-daemonsets --timeout 0 --skip-wait-for-delete-timeout 1 --grace-period 60 --chunk-size 0 --disable-eviction --pod-selector rook_cluster!=rook-ceph "$NODE_INPUT"
+        sleep 60 # let stuff shutdown properly
+        talosctl upgrade --reboot-mode powercycle --debug --nodes "$NODE_INPUT" --image "$image"
+        kubectl uncordon "$NODE_INPUT"
+        kubectl wait --timeout=3600s --for=jsonpath=.status.ceph.health=HEALTH_OK cephcluster --all --all-namespaces
     preconditions:
       - talosctl config info --talosconfig {{.TALOSCONFIG}}
-      - talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.NODE}} get machineconfig
       - which kubectl talosctl yq
 
   rotate-talosconfig:
@@ -377,6 +409,7 @@ tasks:
         fi
         TMP_DIR="$tmp" op --cache=false run -- sh -euo pipefail -c '
           export $(task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/bootstrap/Taskfile.dist.yaml 1p-vars-env-shell C={{.C}})
+          task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/talos/Taskfile.dist.yaml check-cluster-env # audit F4: reject malformed env values before rendering
           CLUSTER={{.C}} MACHINE_TYPE=controlplane NODE=ange NODE_SUFFIX=1 SCHEMATIC=validate minijinja-cli {{.TALOS_DIR}}/machineconfig.yaml.j2 | op inject | yq "$DECODE_PEM" > "$TMP_DIR/controlplane.yaml"
         '
         # Extract the existing cluster PKI from the rendered control-plane config; nothing is regenerated.
@@ -439,6 +472,7 @@ tasks:
   bootstrap:
     aliases: [bs]
     desc: Bootstrap a fresh control plane (render config + talosconfig, apply insecure, bootstrap, kubeconfig) [IP=required] [HOST=required]
+    prompt: Bootstrap cluster against IP={{.IP}}? This reconfigures the node at that address and bootstraps etcd.
     dir: "{{.ROOT_DIR}}/kube/clusters/{{.C}}/talos"
     vars:
       C: '{{ or .C (fail "Missing C environment variable for cluster!") }}'
@@ -472,6 +506,7 @@ tasks:
         trap 'rm -rf "$tmp"' EXIT
         TMP_DIR="$tmp" op --cache=false run -- sh -euo pipefail -c '
           export $(task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/bootstrap/Taskfile.dist.yaml 1p-vars-env-shell C={{.C}})
+          task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/talos/Taskfile.dist.yaml check-cluster-env # audit F4: reject malformed env values before rendering
           minijinja-cli {{.TALOS_DIR}}/machineconfig.yaml.j2 | op inject | yq "$DECODE_PEM" > "$TMP_DIR/base.yaml"
           minijinja-cli {{.TALOS_DIR}}/controlplane/controlplane.yaml.j2 > "$TMP_DIR/role.yaml"
           talosctl gen secrets --from-controlplane-config "$TMP_DIR/base.yaml" --output-file "$TMP_DIR/secrets.yaml" --force

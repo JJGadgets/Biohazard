@@ -9,7 +9,7 @@ Task namespace aliases: `bs` (bootstrap), `f` (flux), `k` (k8s), `t` (talos), `v
 ```bash
 task                                            # list all tasks
 task talos:validate                            # offline-strict-validate every Talos node config (no op, no cluster)
-task talos:render NODE=ange                     # render a node's Talos machine config (requires `op` signed in)
+task talos:render NODE=ange                     # render a node's Talos machine config (OUT must stay under clusterconfig/; requires `op` signed in)
 task talos:apply-node NODE=ange                 # apply the rendered config to one node (prompted)
 task talos:dry-run                              # drift-check every node with apply-config --dry-run
 task bootstrap:bootstrap C=biohazard            # full cluster bootstrap (Flux + 1Password + config)

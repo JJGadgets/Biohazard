@@ -205,7 +205,7 @@ is a future decision, not part of this deployment.
   no in-cluster component serves /plugins-mcp/* to sandboxes. The failure is
   graceful and log-only; marketplace, installs, and the frontend are unaffected.
 - gvisor enforcement depends on the MAP/VAP pair and on the cluster Kubernetes
-  version (v1.35.4: MAP v1beta1 gate enabled in talconfig, VAP v1 GA); the
+  version (v1.35.4: MAP v1beta1 gate enabled in machineconfig.yaml.j2, VAP v1 GA); the
   goose sandbox image under gvisor is untested (smoke gate above).
 - The envoy-internal data-plane pods roll once when the s3.home.arpa/store
   label lands; verify the pods carry the label after the roll.
