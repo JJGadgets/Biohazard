@@ -1,5 +1,5 @@
 ---
-# Dorothy-only worker patch (bond0/br0 network, RAPL/EPP tuning, hostname); drops and element mapping: docs/adr/0011-migrate-talos-config-from-talhelper-to-minijinja-multidoc.md.
+# dorothy node patch: full worker network stack, CPU scaling override, RAPL caps, hostname (ADR 0013; workers get no CP skeleton).
 #
 # Examples kept from talconfig.yaml. They were commented there. Apply when needed.
 # dorothy nodeLabels example:
@@ -15,39 +15,27 @@
 #
 apiVersion: v1alpha1
 kind: LinkAliasConfig
-name: bond0-igc-9d # onboard Intel i226 2.5GbE, permanent MAC ends 9d; physical match is implicit in alias selectors
+name: bond0-igc-%d # %d creates sequential aliases in hardware-address order; both onboard i226 ports match
 selector:
-  match: link.driver == "igc" && glob("*:9d", mac(link.permanent_addr))
+  match: link.driver == "igc"
 ---
 apiVersion: v1alpha1
 kind: LinkAliasConfig
-name: bond0-igc-9c # onboard Intel i226 2.5GbE, permanent MAC ends 9c; physical match is implicit
+name: bond0-i40e-%d # %d creates sequential aliases in hardware-address order; both X710 ports match
 selector:
-  match: link.driver == "igc" && glob("*:9c", mac(link.permanent_addr))
----
-apiVersion: v1alpha1
-kind: LinkAliasConfig
-name: bond0-i40e-9b # Intel X710 10GbE, permanent MAC ends 9b; physical match is implicit
-selector:
-  match: link.driver == "i40e" && glob("*:9b", mac(link.permanent_addr))
----
-apiVersion: v1alpha1
-kind: LinkAliasConfig
-name: bond0-i40e-9a # Intel X710 10GbE, permanent MAC ends 9a; physical match is implicit
-selector:
-  match: link.driver == "i40e" && glob("*:9a", mac(link.permanent_addr))
+  match: link.driver == "i40e"
 ---
 apiVersion: v1alpha1
 kind: BondConfig
 name: bond0
 links:
-  - bond0-igc-9d
-  - bond0-igc-9c
-  - bond0-i40e-9b
-  - bond0-i40e-9a
+  - bond0-igc-0 # i226 alias; %d numbering is hardware-address order, so the physical NIC behind each index may differ from the old MAC-glob config (ADR 0013)
+  - bond0-igc-1
+  - bond0-i40e-0 # X710 alias; same hardware-address-order caveat
+  - bond0-i40e-1
 bondMode: active-backup
 miimon: 100 # link monitoring every 100ms
-primaryReselect: better # no-op in 1.14 multi-doc BondConfig: no primary field exists, so no failback preference exists; the first-listed slave stays active until it fails
+# primaryReselect omitted: no-op without primary; 1.15 warns when set without primary
 mtu: 1500
 ---
 apiVersion: v1alpha1
@@ -59,7 +47,7 @@ stp:
   enabled: true # spanning tree protocol on the bridge
 mtu: 1500
 addresses:
-  - address: {{ ENV.IP_ROUTER_VLAN_K8S_PREFIX }}{{ ENV.NODE_SUFFIX }}/28 # node address on the k8s VLAN
+  - address: {{ ENV.IP_ROUTER_VLAN_K8S_PREFIX }}{{ ENV.NODE_SUFFIX }}/28 # node address on the k8s VLAN; NODE_SUFFIX=5 for dorothy
 routes:
   - destination: {{ ENV.IP_ROUTER_VLAN_K8S_CIDR }}
     metric: 1 # k8s VLAN route, preferred
@@ -71,27 +59,18 @@ kind: DHCPv4Config
 name: br0 # DHCP for other IPs, IPv6 and dynamic DHCP DNS
 ---
 apiVersion: v1alpha1
-kind: SysfsConfig # RAPL power caps and per-CPU energy performance preference
+kind: CPUScalingConfig # overrides the global all-cores doc (balance_power) via field-wise merge (ADR 0013)
+name: all-cores
+selector:
+  match: "true" # match every cpufreq policy on the node
+energyPerformancePreference: balance_performance # dorothy prefers performance; the old cpu0-7/cpu8-15 sysfs split is replaced, and the cpu6-15 entries were no-ops on the 6C6T i5-8500T
+---
+apiVersion: v1alpha1
+kind: SysfsConfig # RAPL power caps only; cpufreq tuning moved to CPUScalingConfig above (ADR 0013)
 params:
   "devices.virtual.powercap.intel-rapl.intel-rapl:0.constraint_0_power_limit_uw": "65000000" # RAPL long-term power cap
   "devices.virtual.powercap.intel-rapl.intel-rapl:0.constraint_1_power_limit_uw": "85000000" # RAPL short-term power cap
   "devices.virtual.powercap.intel-rapl.intel-rapl:0.constraint_2_power_limit_uw": "85000000" # RAPL package power cap
-  devices.system.cpu.0.cpufreq.energy_performance_preference: balance_performance # P-cores prefer performance
-  devices.system.cpu.1.cpufreq.energy_performance_preference: balance_performance
-  devices.system.cpu.2.cpufreq.energy_performance_preference: balance_performance
-  devices.system.cpu.3.cpufreq.energy_performance_preference: balance_performance
-  devices.system.cpu.4.cpufreq.energy_performance_preference: balance_performance
-  devices.system.cpu.5.cpufreq.energy_performance_preference: balance_performance
-  devices.system.cpu.6.cpufreq.energy_performance_preference: balance_performance
-  devices.system.cpu.7.cpufreq.energy_performance_preference: balance_performance
-  devices.system.cpu.8.cpufreq.energy_performance_preference: balance_power # E-cores prefer power
-  devices.system.cpu.9.cpufreq.energy_performance_preference: balance_power
-  devices.system.cpu.10.cpufreq.energy_performance_preference: balance_power
-  devices.system.cpu.11.cpufreq.energy_performance_preference: balance_power
-  devices.system.cpu.12.cpufreq.energy_performance_preference: balance_power
-  devices.system.cpu.13.cpufreq.energy_performance_preference: balance_power
-  devices.system.cpu.14.cpufreq.energy_performance_preference: balance_power
-  devices.system.cpu.15.cpufreq.energy_performance_preference: balance_power
 ---
 apiVersion: v1alpha1
 kind: HostnameConfig

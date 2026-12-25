@@ -1,8 +1,8 @@
 ---
-# Talos config management: minijinja multi-doc templates + 1Password secrets + talosctl (Talos 1.14).
+# Talos config management: minijinja multi-doc templates + 1Password secrets + talosctl (Talos 1.15).
 # Pipeline: minijinja-cli renders the templates, `op inject` resolves op:// refs, yq decodes base64 CA fields.
 # Secret posture: `op --cache=false run --` wrapper (established repo posture) + `op account get` preconditions.
-# Decision record: docs/adr/0011-migrate-talos-config-from-talhelper-to-minijinja-multidoc.md.
+# Decision records: docs/adr/0011-migrate-talos-config-from-talhelper-to-minijinja-multidoc.md (round 1) and docs/adr/0013-target-talos-1-15-native-docs-per-node-layout.md (round 2).
 # Node inventory (hostname -> role + k8s VLAN IP suffix): ange=controlplane/1, charlotte=controlplane/2, chise=controlplane/3, dorothy=worker/5.
 # Secrets: op:// refs are hardcoded to the biohazard vault/item; C≠biohazard is unsupported for secrets (multi-cluster secrets need a future change).
 # Audit F5: minijinja strict-mode errors dump the full env to stderr; render/apply failures may print env VALUES — never paste render error output into shared logs.
@@ -135,12 +135,7 @@ tasks:
             dorothy) echo 5 ;;
             *) echo "unknown node {{.NODE}}" >&2; exit 1 ;;
           esac
-      ROLE_PATCH:
-        sh: |
-          case "{{.MACHINE_TYPE}}" in
-            controlplane) echo "{{.TALOS_DIR}}/controlplane/controlplane.yaml.j2" ;;
-            worker) echo "{{.TALOS_DIR}}/worker/dorothy.yaml.j2" ;; # dorothy is the only worker; add per-node patches as the fleet grows
-          esac
+      NODE_PATCH: "{{.TALOS_DIR}}/{{.MACHINE_TYPE}}/{{.NODE}}.yaml.j2" # per-node file; dorothy is the only worker; add per-node files as the fleet grows
       SCHEMATIC:
         sh: task --silent talos:generate-schematic C={{.C}} NODE={{.NODE}}
       INSECURE_FLAG:
@@ -164,23 +159,23 @@ tasks:
         set -euo pipefail
         tmp="$(mktemp -d)"
         trap 'rm -rf "$tmp"' EXIT
-        # render the base config AND the role patch inside the op wrapper so both see the 1P cluster vars
+        # render the base config AND the node patch inside the op wrapper so both see the 1P cluster vars
         TMP_DIR="$tmp" op --cache=false run -- sh -euo pipefail -c '
           export $(task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/bootstrap/Taskfile.dist.yaml 1p-vars-env-shell C={{.C}})
           task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/talos/Taskfile.dist.yaml check-cluster-env # audit F4: reject malformed env values before rendering
           minijinja-cli {{.TALOS_DIR}}/machineconfig.yaml.j2 | op inject | yq "$DECODE_PEM" > "$TMP_DIR/base.yaml"
-          minijinja-cli "{{.ROLE_PATCH}}" > "$TMP_DIR/role.yaml" # the role patch carries no secrets, but needs the cluster vars
+          minijinja-cli "{{.NODE_PATCH}}" > "$TMP_DIR/node.yaml" # the node patch carries no secrets, but needs the cluster vars
         '
         talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.ADDRESS}} apply-config \
           --mode {{.MODE}} \
-          --config-patch @"$tmp/role.yaml" \
+          --config-patch @"$tmp/node.yaml" \
           --config-patch @{{.GVISOR_PATCH}} \
           --file "$tmp/base.yaml" {{.INSECURE_FLAG}}
     preconditions:
       - op account get
       - talosctl config info --talosconfig {{.TALOSCONFIG}}
       - test -f {{.TALOS_DIR}}/machineconfig.yaml.j2
-      - test -f {{.ROLE_PATCH}}
+      - test -f {{.NODE_PATCH}}
       - test -f {{.GVISOR_PATCH}}
       - which minijinja-cli op talosctl yq jq
 
@@ -236,12 +231,7 @@ tasks:
             dorothy) echo 5 ;;
             *) echo "unknown node {{.NODE}}" >&2; exit 1 ;;
           esac
-      ROLE_PATCH:
-        sh: |
-          case "{{.MACHINE_TYPE}}" in
-            controlplane) echo "{{.TALOS_DIR}}/controlplane/controlplane.yaml.j2" ;;
-            worker) echo "{{.TALOS_DIR}}/worker/dorothy.yaml.j2" ;;
-          esac
+      NODE_PATCH: "{{.TALOS_DIR}}/{{.MACHINE_TYPE}}/{{.NODE}}.yaml.j2"
       SCHEMATIC:
         sh: task --silent talos:generate-schematic C={{.C}} NODE={{.NODE}}
     env:
@@ -256,17 +246,17 @@ tasks:
         set -euo pipefail
         tmp="$(mktemp -d)"
         trap 'rm -rf "$tmp"' EXIT
-        # render the base config AND the role patch inside the op wrapper so both see the 1P cluster vars
+        # render the base config AND the node patch inside the op wrapper so both see the 1P cluster vars
         TMP_DIR="$tmp" op --cache=false run -- sh -euo pipefail -c '
           export $(task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/bootstrap/Taskfile.dist.yaml 1p-vars-env-shell C={{.C}})
           task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/talos/Taskfile.dist.yaml check-cluster-env # audit F4: reject malformed env values before rendering
           minijinja-cli {{.TALOS_DIR}}/machineconfig.yaml.j2 | op inject | yq "$DECODE_PEM" > "$TMP_DIR/base.yaml"
-          minijinja-cli "{{.ROLE_PATCH}}" > "$TMP_DIR/role.yaml" # the role patch carries no secrets, but needs the cluster vars
+          minijinja-cli "{{.NODE_PATCH}}" > "$TMP_DIR/node.yaml" # the node patch carries no secrets, but needs the cluster vars
         '
         talosctl --talosconfig {{.TALOSCONFIG}} --nodes {{.ADDRESS}} apply-config \
           --dry-run \
           --mode auto \
-          --config-patch @"$tmp/role.yaml" \
+          --config-patch @"$tmp/node.yaml" \
           --config-patch @{{.GVISOR_PATCH}} \
           --file "$tmp/base.yaml"
     preconditions:
@@ -313,8 +303,8 @@ tasks:
             ange) SUFFIX=1 ;; charlotte) SUFFIX=2 ;; chise) SUFFIX=3 ;; dorothy) SUFFIX=5 ;;
           esac
           case "$ROLE" in
-            controlplane) ROLE_PATCH="{{.TALOS_DIR}}/controlplane/controlplane.yaml.j2" ;;
-            worker) ROLE_PATCH="{{.TALOS_DIR}}/worker/dorothy.yaml.j2" ;;
+            controlplane) NODE_PATCH="{{.TALOS_DIR}}/controlplane/$NODE.yaml.j2" ;;
+            worker) NODE_PATCH="{{.TALOS_DIR}}/worker/$NODE.yaml.j2" ;;
           esac
           echo "Validating $NODE ($ROLE)..."
           CLUSTER={{.C}} MACHINE_TYPE=$ROLE NODE=$NODE NODE_SUFFIX=$SUFFIX SCHEMATIC=validate \
@@ -322,9 +312,9 @@ tasks:
             | python3 -c 'import os,re,sys; t=sys.stdin.read(); sys.stdout.write(re.sub(r"op://[^/\s]+/[^/\s]+/Secrets/([A-Za-z0-9_]+)", lambda m: os.environ[m.group(1).upper()], t))' \
             | yq "$DECODE_PEM" > "$tmp/$NODE-base.yaml"
           CLUSTER={{.C}} MACHINE_TYPE=$ROLE NODE=$NODE NODE_SUFFIX=$SUFFIX SCHEMATIC=validate \
-            minijinja-cli "$ROLE_PATCH" > "$tmp/$NODE-role.yaml"
+            minijinja-cli "$NODE_PATCH" > "$tmp/$NODE-node.yaml"
           # Strict validation excludes the gvisor machine.files patch: .machine.files is a strict error (ADR 0011 decision 5).
-          talosctl machineconfig patch "$tmp/$NODE-base.yaml" --patch @"$tmp/$NODE-role.yaml" \
+          talosctl machineconfig patch "$tmp/$NODE-base.yaml" --patch @"$tmp/$NODE-node.yaml" \
             | talosctl validate --strict --mode metal --config /dev/stdin
           # The gvisor patch is validated separately, non-strict (warnings acceptable, errors are not).
           talosctl machineconfig patch "$tmp/$NODE-base.yaml" --patch @{{.GVISOR_PATCH}} \
@@ -336,9 +326,9 @@ tasks:
       - which minijinja-cli python3 talosctl yq jq
 
   generate-iso:
-    desc: Download a Talos secureboot ISO for fresh installs [VERSION=v1.14.9]
+    desc: Download a Talos secureboot ISO for fresh installs [VERSION=v1.15.0]
     vars:
-      VERSION: '{{.VERSION | default "v1.14.9"}}'
+      VERSION: '{{.VERSION | default "v1.15.0"}}'
       ISO_SCHEMATIC:
         sh: task --silent talos:generate-schematic C={{.C}} NODE=iso
     cmds:
@@ -351,7 +341,7 @@ tasks:
   upgrade-node:
     desc: Upgrade Talos on a single node (drain -> upgrade -> uncordon -> Ceph wait) [NODE=required] [IMAGE=optional installer image]
     prompt: Drain, upgrade, and reboot {{.NODE}}? The node leaves the cluster until the upgrade completes.
-    # The first 1.13 -> 1.14 jump must pass IMAGE explicitly: the live 1.13 config has no UnattendedInstallConfig to read from.
+    # Two-step path from 1.13.14 (ADR 0013): 1.13.14 -> 1.14.9 with explicit IMAGE=factory.talos.dev/metal-installer-secureboot/<id>:v1.14.9 (the live 1.13 config lacks UnattendedInstallConfig) -> 1.15.0, still explicit IMAGE (the live config gains UnattendedInstallConfig only after the new config is applied, which requires 1.15), then apply-node.
     vars:
       NODE: '{{ or .NODE (fail "Missing NODE variable!") }}'
     env:
@@ -508,13 +498,13 @@ tasks:
           export $(task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/bootstrap/Taskfile.dist.yaml 1p-vars-env-shell C={{.C}})
           task --silent --taskfile {{.ROOT_DIR}}/.taskfiles/talos/Taskfile.dist.yaml check-cluster-env # audit F4: reject malformed env values before rendering
           minijinja-cli {{.TALOS_DIR}}/machineconfig.yaml.j2 | op inject | yq "$DECODE_PEM" > "$TMP_DIR/base.yaml"
-          minijinja-cli {{.TALOS_DIR}}/controlplane/controlplane.yaml.j2 > "$TMP_DIR/role.yaml"
+          minijinja-cli {{.TALOS_DIR}}/controlplane/{{.HOST}}.yaml.j2 > "$TMP_DIR/node.yaml"
           talosctl gen secrets --from-controlplane-config "$TMP_DIR/base.yaml" --output-file "$TMP_DIR/secrets.yaml" --force
           talosctl gen config {{.C}} "https://c.{{.DNS_CLUSTER}}:6443" --with-secrets "$TMP_DIR/secrets.yaml" --output-types talosconfig --output clusterconfig/talosconfig --force
         '
         talosctl --talosconfig clusterconfig/talosconfig config endpoint {{.IP}}
         talosctl --talosconfig clusterconfig/talosconfig config node {{.IP}}
-        talosctl apply-config --insecure --endpoints {{.IP}} --nodes {{.IP}} --file "$tmp/base.yaml" --config-patch @"$tmp/role.yaml" --config-patch @{{.GVISOR_PATCH}}
+        talosctl apply-config --insecure --endpoints {{.IP}} --nodes {{.IP}} --file "$tmp/base.yaml" --config-patch @"$tmp/node.yaml" --config-patch @{{.GVISOR_PATCH}}
         until talosctl bootstrap --talosconfig clusterconfig/talosconfig --endpoints {{.IP}} --nodes {{.IP}} --context {{.C}} ; do sleep 1; done
         until talosctl kubeconfig --talosconfig clusterconfig/talosconfig --endpoints {{.IP}} --nodes {{.IP}} --context {{.C}} ; do sleep 1; done
         sed -i 's/current-context: admin@.*/current-context: admin@{{.C}}/g' ~/.kube/config || true

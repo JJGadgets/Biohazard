@@ -1,0 +1,11 @@
+---
+# charlotte node patch: hostname + br0 address; merged field-wise over the base template skeleton (ADR 0013).
+apiVersion: v1alpha1
+kind: HostnameConfig
+hostname: {{ ENV.NODE }}.{{ ENV.DNS_CLUSTER }} # node FQDN
+---
+apiVersion: v1alpha1
+kind: BridgeConfig
+name: br0 # the base template supplies links/stp/mtu/routes; this patch adds the node address
+addresses:
+  - address: {{ ENV.IP_ROUTER_VLAN_K8S_PREFIX }}{{ ENV.NODE_SUFFIX }}/28 # node address on the k8s VLAN

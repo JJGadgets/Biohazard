@@ -1,5 +1,5 @@
 ---
-# Talos 1.14 multi-doc machine config; pipeline: .taskfiles/talos/Taskfile.dist.yaml; drops and element mapping: docs/adr/0011-migrate-talos-config-from-talhelper-to-minijinja-multidoc.md.
+# Talos 1.15 multi-doc machine config; pipeline: .taskfiles/talos/Taskfile.dist.yaml; decisions: docs/adr/0013-target-talos-1-15-native-docs-per-node-layout.md (amends ADR 0011).
 version: v1alpha1
 machine:
   type: {{ ENV.MACHINE_TYPE }} # controlplane or worker
@@ -50,19 +50,6 @@ machine:
     state: *fde
 cluster:
   token: op://biohazard/.biohazard-talos/Secrets/secrets_bootstraptoken # bootstrap token for node joins
-{% if ENV.MACHINE_TYPE == 'controlplane' %}
-  etcd: # legacy retained: no EtcdMemberConfig/EtcdCAConfig kinds in 1.14.9 (ADR 0011 decision 2)
-    ca:
-      crt: op://biohazard/.biohazard-talos/Secrets/certs_etcd_crt # base64; legacy fields stay base64
-      key: op://biohazard/.biohazard-talos/Secrets/certs_etcd_key # base64; legacy fields stay base64
-    advertisedSubnets:
-      - {{ ENV.IP_ROUTER_VLAN_K8S_CIDR }} # etcd advertises on the k8s VLAN only
-    extraArgs:
-      quota-backend-bytes: "4294967296" # 4 GiB quota; max recommended is 8 GiB
-      listen-metrics-urls: "http://0.0.0.0:2381" # etcd metrics scrape endpoint
-      heartbeat-interval: "500" # etcd heartbeat interval in ms
-      election-timeout: "5000" # etcd election timeout in ms
-{% endif %}
 ---
 apiVersion: v1alpha1
 kind: KubeClusterConfig
@@ -80,6 +67,22 @@ acceptedCAs: # workers need the k8s CA to validate the apiserver serving certifi
   - op://biohazard/.biohazard-talos/Secrets/certs_k8s_crt # base64 in 1P; the taskfile yq step decodes it to PEM
 {% endif %}
 {% if ENV.MACHINE_TYPE == 'controlplane' %}
+---
+apiVersion: v1alpha1
+kind: EtcdMemberConfig # native 1.15 replacement for legacy cluster.etcd; controlplane-only doc (ADR 0013)
+advertisedSubnets:
+  - {{ ENV.IP_ROUTER_VLAN_K8S_CIDR }} # etcd advertises on the k8s VLAN only
+extraArgs:
+  quota-backend-bytes: "4294967296" # 4 GiB quota; max recommended is 8 GiB
+  listen-metrics-urls: "http://0.0.0.0:2381" # etcd metrics scrape endpoint
+  heartbeat-interval: "500" # etcd heartbeat interval in ms
+  election-timeout: "5000" # etcd election timeout in ms
+---
+apiVersion: v1alpha1
+kind: EtcdCAConfig # required alongside EtcdMemberConfig (container/validate.go:629-630); issuingCA decodes via the DECODE_PEM yq step
+issuingCA:
+  cert: op://biohazard/.biohazard-talos/Secrets/certs_etcd_crt # base64 in 1P; the taskfile yq step decodes it to PEM
+  key: op://biohazard/.biohazard-talos/Secrets/certs_etcd_key # base64 in 1P; the taskfile yq step decodes it to PEM
 ---
 apiVersion: v1alpha1
 kind: KubeAggregatorCAConfig
@@ -179,6 +182,53 @@ allowedKubernetesNamespaces:
 apiVersion: v1alpha1
 kind: KubeProxyConfig # controlplane-only doc; migrates cluster.proxy.disabled true (Cilium kubeProxyReplacement replaces kube-proxy)
 enabled: false
+---
+apiVersion: v1alpha1
+kind: LinkAliasConfig
+name: bond0-intel # alias for the onboard Intel 1GbE port; alias selectors only match physical links, so `physical: true` is implicit
+selector:
+  match: link.driver == "e1000e"
+---
+apiVersion: v1alpha1
+kind: LinkAliasConfig
+name: bond0-mellanox # alias for the Mellanox ConnectX port; physical match is implicit
+selector:
+  match: link.driver == "mlx4_core"
+---
+apiVersion: v1alpha1
+kind: BondConfig
+name: bond0
+links:
+  - bond0-intel # onboard Intel 1GbE; the primary field below keeps it the active slave
+  - bond0-mellanox # Mellanox ConnectX
+bondMode: active-backup
+miimon: 100 # link monitoring every 100ms
+primary: bond0-intel # Intel-first preference restored in 1.15 (bond.go BondPrimary); each fixed alias matches one link, so %d adds nothing here (ADR 0013)
+primaryReselect: better # fail back to primary when it recovers; effective in 1.15 because primary is set
+mtu: 1500
+---
+apiVersion: v1alpha1
+kind: BridgeConfig
+name: br0 # skeleton without addresses; each per-node file merges its address in field-wise (ADR 0013)
+links:
+  - bond0
+stp:
+  enabled: true # spanning tree protocol on the bridge
+mtu: 1500
+routes:
+  - destination: {{ ENV.IP_ROUTER_VLAN_K8S_CIDR }}
+    metric: 1 # k8s VLAN route, preferred
+  - destination: {{ ENV.IP_ROUTER_VLAN_K8S_LEGACY_PVE_CIDR }} # legacy PVE VLAN route
+  - gateway: {{ ENV.IP_ROUTER_VLAN_K8S }} # default route via the router (no destination: 0.0.0.0/0 is rejected as unspecified)
+---
+apiVersion: v1alpha1
+kind: DHCPv4Config
+name: br0 # DHCP for other IPs, IPv6 and dynamic DHCP DNS
+---
+apiVersion: v1alpha1
+kind: Layer2VIPConfig
+name: {{ ENV.IP_CLUSTER_VIP }} # cluster VIP advertised on br0
+link: br0
 {% endif %}
 ---
 apiVersion: v1alpha1
@@ -225,14 +275,7 @@ bootTimeout: 2m # unlock boot after 2m even if time is not synced
 apiVersion: v1alpha1
 kind: KernelModuleConfig
 name: nbd # Ceph RBD CSI gets noisy without this
----
-apiVersion: v1alpha1
-kind: KernelModuleConfig
-name: dm_multipath
----
-apiVersion: v1alpha1
-kind: KernelModuleConfig
-name: dm_round-robin
+# multipath removed per owner directive (ADR 0013): dm_multipath and dm_round-robin docs dropped; nbd above is the Ceph RBD fix, not a multipath module.
 ---
 apiVersion: v1alpha1
 kind: UdevRulesConfig
@@ -245,7 +288,13 @@ kind: SysfsConfig
 params:
   kernel.mm.hugepages.hugepages-1048576kB.nr_hugepages: 4 # 4 x 1GiB hugepages
   kernel.mm.hugepages.hugepages-2048kB.nr_hugepages: 1024 # 1024 x 2MiB hugepages
-  devices.system.cpu.all.cpufreq.energy_performance_preference: balance_power # prefer energy efficiency on all CPUs
+---
+apiVersion: v1alpha1
+kind: CPUScalingConfig # native cpufreq tuning replacing the sysfs cpufreq line (ADR 0013; website cpuscalingconfig.md)
+name: all-cores # dorothy's node file overrides this same-named doc via field-wise merge
+selector:
+  match: "true" # match every cpufreq policy on the node
+energyPerformancePreference: balance_power # prefer energy efficiency on all CPUs; no governor override (minimal)
 ---
 apiVersion: v1alpha1
 kind: SysctlConfig
@@ -417,7 +466,7 @@ configFiles:
 apiVersion: v1alpha1
 kind: UnattendedInstallConfig
 installer:
-  image: factory.talos.dev/metal-installer-secureboot/{{ ENV.SCHEMATIC }}:v1.14.9 # secureboot factory installer; Talos version pinned in .mise.toml
+  image: factory.talos.dev/metal-installer-secureboot/{{ ENV.SCHEMATIC }}:v1.15.0 # secureboot factory installer; Talos version pinned in .mise.toml
 provisioning:
   diskSelector:
-    match: '{{ DISK_MATCH }}' # CEL disk selector; size bounds are bytes (legacy humanize GB = 10^9); wipe unset = 1.14 default true
+    match: '{{ DISK_MATCH }}' # CEL disk selector; size bounds are bytes (legacy humanize GB = 10^9); wipe unset = 1.15 default true
