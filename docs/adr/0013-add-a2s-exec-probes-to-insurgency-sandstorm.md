@@ -14,7 +14,7 @@ Repo owner (JJGadgets / jj) directed the goal, verbatim: "/manager create a PR t
 
 ## Context
 
-The Insurgency Sandstorm UE4 dedicated server (`kube/deploy/apps/insurgency-sandstorm/app/hr.yaml`, app-template 4.6.2, image `p.jank.me/andrewmhub/insurgency-sandstorm:lite`) currently runs with NO probes: the `probes:` block is commented out with `# TODO: figure out UDP probes` (hr.yaml lines 55-59), and `.agents/app-deployment.md` ("Insurgency Sandstorm" section) documents "No probes (UDP probes don't work)".
+The Insurgency Sandstorm UE4 dedicated server (`kube/deploy/apps/insurgency-sandstorm/app/hr.yaml`, app-template 4.6.2, image `p.jank.me/andrewmhub/insurgency-sandstorm:lite`) currently runs with NO probes: the `probes:` block is commented out with `# TODO: figure out UDP probes` (hr.yaml lines 60-64), and `.agents/app-deployment.md` ("Insurgency Sandstorm" section) documents "No probes (UDP probes don't work)".
 
 Constraints that shaped the problem:
 
@@ -22,11 +22,11 @@ Constraints that shaped the problem:
 2. **No UDP probe handler exists.** Kubernetes container probes support only `exec`, `tcpSocket`, `httpGet`, and `grpc` (https://kubernetes.io/docs/concepts/workloads/pods/). The app-template chart's probe shortcut enum matches (`TCP|HTTP|HTTPS|GRPC|AUTO`, no UDP — verified in the chart schema below). So a socket-level probe cannot speak UDP at all.
 3. **A "process alive" check is near-tautological.** The HelmRelease overrides the image ENTRYPOINT with `command: [".../InsurgencyServer-Linux-Shipping"]` (hr.yaml line 29; the upstream image's ENTRYPOINT is a wrapper script, verified in the upstream Dockerfile), so PID 1 IS the server process. If PID 1 dies the container exits and kubelet restarts it on its own. The real failure mode a probe must catch is a **deadlocked-but-alive** UE4 server: the process stays up, the container stays running, and the server stops answering — with no probe, it stays in the LoadBalancer endpoints forever and players blackhole into it.
 4. **The Steam A2S query port is a usable liveness signal.** Sandstorm's UE4 server answers Steam A2S queries on its `-QueryPort` (27131 here, the `$QUERYPORT` env var). An `A2S_INFO` request (bytes `FF FF FF FF 'T'` + `"Source Engine Query\0"`) gets a response whose first byte is `I` (0x49, direct) or `A` (0x41, challenge) — https://developer.valvesoftware.com/wiki/Server_queries. Third-party hosting docs confirm Sandstorm server lists populate only once the query port answers (https://watchfor.io/insurgency-sandstorm-server-status, https://mygamehost.net/en/wiki/sandstorm-server-getting-started-ports-settings), i.e., query responsiveness tracks whether the server is actually reachable and functional.
-5. **The pod is hardened, and the image is tool-poor.** hr.yaml runs the container as uid 1001 (`steam`), `readOnlyRootFilesystem: true`, `seccompProfile: RuntimeDefault`, `hostUsers: false`, `runtimeClassName: kata`, all capabilities dropped. The upstream image (https://github.com/AndrewMarchukov/insurgency-sandstorm-server-dockerize, `Dockerfile.lite`, base `ubuntu:noble`; verified 2026-12-26) ships bash, coreutils `timeout`, curl, and jq, but NO netcat and NO python. Any probe must work inside that image and without writing to the filesystem, gaining capabilities, or touching the network beyond loopback.
+5. **The pod is hardened, and the image is tool-poor.** hr.yaml runs the pod without a special runtimeClass (kata was removed upstream — `runtimeClassName` is commented out in hr.yaml) but with the same hardening: uid 1001 (`steam`), `readOnlyRootFilesystem: true`, `seccompProfile: RuntimeDefault`, `hostUsers: false`, all capabilities dropped. The upstream image (https://github.com/AndrewMarchukov/insurgency-sandstorm-server-dockerize, `Dockerfile.lite`, base `ubuntu:noble`; verified 2026-12-26) ships bash, coreutils `timeout`, curl, and jq, but NO netcat and NO python. Any probe must work inside that image and without writing to the filesystem, gaining capabilities, or touching the network beyond loopback.
 6. **Boot is slow.** UE boot involves a mod.io sync plus map load and can take minutes. A liveness probe with a naive budget would kill a healthy slow boot.
 7. **Chart support and in-repo precedent exist.** app-template 4.6.2 supports container-level `probes.<liveness|readiness|startup> = {enabled, custom: true, spec: <raw core.v1.Probe>}` (schema verified: `values.schema.json` -> common-4.6.2 `schemas/containers.json`). The repo precedent is `kube/deploy/apps/minecraft/app/hr.yaml` lines 76-90: an exec probe shared across liveness/readiness/startup via YAML anchors (that app runs app-template 5.0.1; the 4.6.2 schema is identical in shape).
 
-The owner's goal also asks for autoscaling with scale to zero. That decision is **out of scope here** and will be documented separately as ADR-0014 (the commented-out KEDA `ScaledObject` lives at `kube/deploy/apps/insurgency-sandstorm/app/keda.yaml`). This record only fixes the probe design the autoscaling design depends on.
+The owner's goal also asks for autoscaling with scale to zero. That decision is **out of scope here** and is documented as ADR-0014 in this same change (the commented-out KEDA `ScaledObject` draft lives at `kube/deploy/apps/insurgency-sandstorm/app/keda.yaml`). This record only fixes the probe design the autoscaling design depends on.
 
 ## Decision Drivers
 
@@ -34,7 +34,7 @@ The owner's goal also asks for autoscaling with scale to zero. That decision is 
 - The probe must reflect actual server functionality — the workload is UDP-only, so no TCP/HTTP check exists.
 - A slow boot (mod.io sync + map load, minutes) must never be killed by liveness; readiness must gate traffic until the server answers.
 - A deadlocked-but-alive server must be restarted (the only functional recovery for a UE deadlock).
-- The probe must fit the hardened pod (uid 1001, read-only rootfs, seccomp RuntimeDefault, kata, caps dropped): no filesystem writes, no capabilities, no network beyond loopback.
+- The probe must fit the hardened pod (uid 1001, read-only rootfs, seccomp RuntimeDefault, caps dropped; no runtimeClass): no filesystem writes, no capabilities, no network beyond loopback.
 - Native chart features and repo convention only: no sidecars, no custom scripts, no shared infrastructure (AGENTS.md rules 13/15); prefer YAML anchors for DRY (AGENTS.md rule 10).
 - Atomicity: the autoscaling/scale-to-zero decision is recorded separately (ADR-0014).
 
@@ -57,7 +57,7 @@ Out of scope: the autoscaling/scale-to-zero design (ADR-0014), the commented-out
 
 We will serve liveness, readiness, and startup probes for the Insurgency Sandstorm server as **exec probes that send a Steam A2S query** and require a non-empty response byte.
 
-**1. Probe mechanism.** All three probes share ONE exec command, defined once as a YAML anchor and referenced by each probe (minecraft hr.yaml precedent). The command sends an `A2S_INFO` request — the bytes `FF FF FF FF 'T'` followed by `"Source Engine Query\0"` — over a bash `/dev/udp` socket to `127.0.0.1:$QUERYPORT` (the `QUERYPORT: 27131` env var already defined in hr.yaml), bounded by coreutils `timeout`, and exits 0 only when the server returns a non-empty response byte (first byte `I` 0x49 or `A` 0x41 per the A2S protocol). The exact command shape is an implementation detail; the decision is the mechanism and semantics.
+**1. Probe mechanism.** All three probes share ONE exec command, defined once as a YAML anchor and referenced by each probe (minecraft hr.yaml precedent). The command sends an `A2S_INFO` request — the bytes `FF FF FF FF 'T'` followed by `"Source Engine Query\0"` — over a bash `/dev/udp` socket to `127.0.0.1:$QUERYPORT` (the `QUERYPORT: 27131` env var already defined in hr.yaml), bounded by the bash `read -t` timeout (the probe's `timeoutSeconds: 5` bounds the whole probe), and exits 0 only when the server returns a non-empty response byte (first byte `I` 0x49 or `A` 0x41 per the A2S protocol). The exact command shape is an implementation detail; the decision is the mechanism and semantics.
 
 **2. Timing split (one budget per probe role):**
 
@@ -91,7 +91,7 @@ Negative or accepted risks:
 - **R1 (assumption — must be verified at runtime before merge).** The bash technique of `read -t` with a timeout against a `/dev/udp` file descriptor inside the noble image is the standard approach, but it was only write-verified locally, not run in the actual image. A runtime smoke test of the exact exec command in the pod is required before merge (see Follow-Ups).
 - **R2 (assumption).** The probe assumes the server binds its query port on an address reachable from `127.0.0.1` (i.e., `0.0.0.0`). UE4's default bind is `0.0.0.0`, but this was not verified at runtime; the smoke test must confirm it.
 - **False-positive ceiling.** A non-empty response byte proves the query thread answers, not full gameplay health (e.g., a server could answer queries while a map is broken). Accepted: without modifying the stock game server, query response is the strongest available signal, and it matches what server lists and players actually observe.
-- **Exec probe overhead.** Each probe spawns a short-lived process in the container (bounded by `timeoutSeconds: 5`); cost is negligible at these periods, and kata supports exec.
+- **Exec probe overhead.** Each probe spawns a short-lived process in the container (bounded by `timeoutSeconds: 5`); cost is negligible at these periods.
 - **Liveness failure restarts the container.** Game state lives on the PVC and survives, but connected players are dropped — acceptable and intended for a deadlock.
 
 Neutral or operational:
@@ -134,7 +134,7 @@ Neutral or operational:
 
 ### 6. A2S query exec probe shared across all three probe types (chosen)
 
-- Pros: speaks the protocol the server actually implements (UDP A2S on the query port); checks real functionality; loopback-only and fits every hardening constraint (read-only rootfs, uid 1001, seccomp, kata, no caps); native app-template `custom` probe support with an in-repo anchor precedent; startup budget protects slow boots; readiness gates traffic; liveness recovers deadlocks.
+- Pros: speaks the protocol the server actually implements (UDP A2S on the query port); checks real functionality; loopback-only and fits every hardening constraint (read-only rootfs, uid 1001, seccomp, no caps); native app-template `custom` probe support with an in-repo anchor precedent; startup budget protects slow boots; readiness gates traffic; liveness recovers deadlocks.
 - Cons: the bash `/dev/udp` + `read -t` technique is write-verified but not yet runtime-verified in the image (R1 — mandatory smoke test before merge); assumes a `0.0.0.0` query bind (R2); a response byte is a proxy for, not a proof of, full gameplay health.
 - Chosen: the only option that satisfies the owner's goal within the repo's rules and the pod's security posture.
 
@@ -150,7 +150,7 @@ Upstream sources:
 
 Repository references:
 
-- Target: `kube/deploy/apps/insurgency-sandstorm/app/hr.yaml` (commented probes + TODO, lines 55-59; UDP ports 27102/27131; `QUERYPORT` env; ENTRYPOINT-overriding `command`; hardened security contexts)
+- Target: `kube/deploy/apps/insurgency-sandstorm/app/hr.yaml` (commented probes + TODO, lines 60-64; UDP ports 27102/27131; `QUERYPORT` env; ENTRYPOINT-overriding `command`; hardened security contexts)
 - Scale-to-zero manifest (commented, out of scope here): `kube/deploy/apps/insurgency-sandstorm/app/keda.yaml`
 - Netpol (egress-only; loopback unaffected): `kube/deploy/apps/insurgency-sandstorm/app/netpol.yaml`
 - Exec-probe anchor precedent: `kube/deploy/apps/minecraft/app/hr.yaml` lines 76-90
@@ -159,13 +159,13 @@ Repository references:
 
 Related ADRs:
 
-- ADR-0014 (to be written) — the autoscaling/scale-to-zero decision for this app, which builds on this probe design (readiness gating / zero-backend drop signal). This record does not decide it.
+- ADR-0014 — the autoscaling/scale-to-zero decision for this app (documented in this same change), which builds on this probe design (readiness gating / zero-backend drop signal). This record does not decide it.
 - No existing ADR is superseded or amended; this is the initial probe decision for this app.
 
 ## Follow-Ups
 
 - Mandatory runtime smoke test in the pod before merge (risks R1/R2): run the exact exec command as uid 1001 against the running server; confirm a non-empty A2S response, the query-port bind address, and that actual boot duration fits within the 30-minute startup ceiling.
-- ADR-0014 documents the autoscaling/scale-to-zero design (separate task), including the coupling to this probe design's readiness gating.
+- ADR-0014 documents the autoscaling/scale-to-zero design in this same change, including the coupling to this probe design's readiness gating.
 - Update `.agents/app-deployment.md` in the implementation PR (the "No probes" sentence becomes stale).
 - Implementation tracking lives outside this ADR.
 - If the probe mechanism, timing, or target port changes later, amend or supersede this record via a new ADR (immutability rule).
