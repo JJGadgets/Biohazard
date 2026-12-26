@@ -1,0 +1,14 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: grafana
+  namespace: monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: grafana # label the operator copies onto grafana-service
+  endpoints:
+    - port: grafana # operator service port name for :3000
+      path: /metrics
+      honorLabels: true

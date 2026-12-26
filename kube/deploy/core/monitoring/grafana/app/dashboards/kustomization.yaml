@@ -1,0 +1,29 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+resources:
+  - dashboards.yaml
+configMapGenerator:
+  - name: grafana-dashboards
+    files:
+      - fortigate.json # grafana.com gnetId 14011 revision 5
+      - golang.json # grafana.com gnetId 14061 revision 1
+      - etcd-thomas.json # grafana.com gnetId 22236 revision 1
+      - k8s-system-api-server.json # dotdc/grafana-dashboards-kubernetes@2437f16eeef78e1cdd6599c751c4fc2364931239 dashboards/k8s-system-api-server.json
+      - k8s-system-coredns.json # dotdc/grafana-dashboards-kubernetes@2437f16eeef78e1cdd6599c751c4fc2364931239 dashboards/k8s-system-coredns.json
+      - k8s-views-global.json # dotdc/grafana-dashboards-kubernetes@2437f16eeef78e1cdd6599c751c4fc2364931239 dashboards/k8s-views-global.json
+      - k8s-views-namespaces.json # dotdc/grafana-dashboards-kubernetes@2437f16eeef78e1cdd6599c751c4fc2364931239 dashboards/k8s-views-namespaces.json
+      - k8s-views-nodes.json # dotdc/grafana-dashboards-kubernetes@2437f16eeef78e1cdd6599c751c4fc2364931239 dashboards/k8s-views-nodes.json
+      - k8s-views-pods.json # dotdc/grafana-dashboards-kubernetes@2437f16eeef78e1cdd6599c751c4fc2364931239 dashboards/k8s-views-pods.json
+      - nvidia-gpu.json # grafana.com gnetId 14574 revision 8
+      - windows-node-gerard3.json # grafana.com gnetId 12422 revision 1
+      - windows-exporter-girb90.json # grafana.com gnetId 14694 revision 2
+      - windows-exporter-gefidalgo.json # grafana.com gnetId 14451 revision 1
+      - windows-status-prometheus-gattancha.json # grafana.com gnetId 16523 revision 1
+      - llama-server.json # joryirving/home-ops@814521289ac4b29eec6a623f6697fcfc3fe43656 kubernetes/apps/base/llm/litellm/dashboard/llama-server.json
+      - radiance.json # codeberg.org/StillDeadcode/radiance@v1.17.0 deploy/grafana/radiance.json
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: "disabled"

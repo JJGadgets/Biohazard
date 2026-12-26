@@ -1,0 +1,52 @@
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: smartctl-reefland
+  namespace: smartctl-exporter
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  configMapRef:
+    name: smartctl-exporter-dashboards
+    key: smartctl-reefland.json
+  datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
+    - inputName: DS_PROMETHEUS
+      datasourceName: prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: smartctl-thomas
+  namespace: smartctl-exporter
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  configMapRef:
+    name: smartctl-exporter-dashboards
+    key: smartctl-thomas.json
+  datasources: # the operator replaces the DS_VICTORIAMETRICS input with the datasource uid
+    - inputName: DS_VICTORIAMETRICS
+      datasourceName: prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: smartctl-exporter
+  namespace: smartctl-exporter
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Kubernetes
+  configMapRef:
+    name: smartctl-exporter-dashboards
+    key: smartctl-exporter.json
+  datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
+    - inputName: DS_PROMETHEUS
+      datasourceName: prometheus

@@ -1,0 +1,17 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kube-system
+resources:
+  - dashboards.yaml
+configMapGenerator:
+  - name: cilium-dashboards
+    files:
+      - hubble-dashboard.json # cilium/cilium@95661b083a09f49cb0ce5aaa6d166fb1677ce112 install/kubernetes/cilium/files/hubble/dashboards/hubble-dashboard.json
+      - hubble-l7-http-metrics-by-workload.json # cilium/cilium@95661b083a09f49cb0ce5aaa6d166fb1677ce112 install/kubernetes/cilium/files/hubble/dashboards/hubble-l7-http-metrics-by-workload.json
+      - hubble-dns-namespace.json # cilium/cilium@95661b083a09f49cb0ce5aaa6d166fb1677ce112 install/kubernetes/cilium/files/hubble/dashboards/hubble-dns-namespace.json
+      - hubble-network-overview-namespace.json # cilium/cilium@95661b083a09f49cb0ce5aaa6d166fb1677ce112 install/kubernetes/cilium/files/hubble/dashboards/hubble-network-overview-namespace.json
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: "disabled"
