@@ -1,0 +1,310 @@
+---
+# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/model_v1alpha1.json
+apiVersion: inference.llmkube.dev/v1alpha1
+kind: Model
+metadata:
+  name: qwen3.8-27b-iqr-v4-radiance
+  namespace: llmkube
+spec:
+  source: hf://StillDeadcode/qwen3.8-27b-iqr-v4@e5f1b3ef70741d705a64a28b852acf3fcefcead7
+  files:
+    - qwen3.8-27b-iq5r-v4.rad
+    - qwen3.8-27b-iq4r-s-v4.rad
+  format: custom
+  quantization: IQR-V4
+  reclaimPolicy: Delete
+  prefetch: true # Staged into llmkube-model-cache for the radiance fleet additional-model mount.
+  prefetchNodeSelector:
+    kubernetes.io/hostname: sinon
+  prefetchTolerations:
+    - key: llm.internal
+      operator: Exists
+      effect: NoSchedule
+  modelCache:
+    claimName: llmkube-model-cache
+  hardware:
+    accelerator: rocm
+    gpu:
+      enabled: true
+      vendor: amd
+      count: 1
+      # DRA owns placement; the existing claim can be shared within llmkube.
+      resourceClaims:
+        - name: gpu
+          resourceClaimName: r9700
+---
+# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/model_v1alpha1.json
+apiVersion: inference.llmkube.dev/v1alpha1
+kind: Model
+metadata:
+  name: qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance
+  namespace: llmkube
+spec:
+  source: hf://StillDeadcode/qwen4-35b-a3b-iqr-v4@55a158458c48806f745b01dc5112ec418991bf88
+  files:
+    - qwen4-35b-a3b-iq4r-v4-df2-1215.rad
+  format: custom
+  quantization: IQ4R-V4
+  reclaimPolicy: Delete
+  prefetch: true
+  modelCache:
+    claimName: llmkube-model-cache # The radiance InferenceService stages this primary Model into this claim.
+  prefetchNodeSelector:
+    kubernetes.io/hostname: sinon
+  prefetchTolerations:
+    - key: llm.internal
+      operator: Exists
+      effect: NoSchedule
+  hardware:
+    accelerator: rocm
+    gpu:
+      enabled: true
+      vendor: amd
+      count: 1
+      # DRA owns placement; the existing claim can be shared within llmkube.
+      resourceClaims:
+        - name: gpu
+          resourceClaimName: r9700
+---
+# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/model_v1alpha1.json
+apiVersion: inference.llmkube.dev/v1alpha1
+kind: Model
+metadata:
+  name: muse-glimmer-1.5-30b
+  namespace: llmkube
+spec:
+  source: hf://freqmodn/Muse-Glimmer-1.5-30B-iq4r-v4-df2@b2b91650da83eed44b0220d4d219de6f0081925b # Pin the HF revision; the .rad container includes the DFlash2 drafter.
+  files:
+    - muse-glimmer-1.5-30b-iq4r-v4-df2.rad
+  format: custom
+  quantization: IQ4R-V4
+  reclaimPolicy: Delete
+  prefetch: true # Staged into llmkube-model-cache for the radiance fleet additional-model mount.
+  prefetchNodeSelector:
+    kubernetes.io/hostname: sinon
+  prefetchTolerations:
+    - key: llm.internal
+      operator: Exists
+      effect: NoSchedule
+  modelCache:
+    claimName: llmkube-model-cache
+  hardware:
+    accelerator: rocm
+    gpu:
+      enabled: true
+      vendor: amd
+      count: 1
+      # DRA owns placement; the existing claim can be shared within llmkube.
+      resourceClaims:
+        - name: gpu
+          resourceClaimName: r9700
+---
+# yaml-language-server: $schema=https://crds.jank.ing/inference.llmkube.dev/inferenceservice_v1alpha1.json
+apiVersion: inference.llmkube.dev/v1alpha1
+kind: InferenceService
+metadata:
+  name: radiance
+  namespace: llmkube
+  annotations:
+    inference.llmkube.dev/idle-metric: "radiance:http_queue_depth"
+    inference.llmkube.dev/idle-metric-threshold: "0"
+    inference.llmkube.dev/idle-metric-path: "/metrics"
+spec:
+  podLabels:
+    prom.home.arpa/kps: allow
+    ingress.home.arpa/envoy-internal: allow
+  podAnnotations:
+    fluentbit.io/parser: "logfmt"
+  modelRef: qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance
+  runtime: radiance
+  # Upstream Radiance pinned by digest; the image ships linux/amd64 only.
+  image: docker.io/stilldeadcode/radiance:2.13.0@sha256:0e00ca2f8243da7e35f79df0eb0a57f76e0d1370034456f96bfada9d5ca0c328
+  bindAddress: "0.0.0.0" # The operator owns server.host; all old services bound 0.0.0.0.
+  nodeSelector:
+    kubernetes.io/hostname: sinon
+  tolerations:
+    - key: llm.internal
+      operator: Exists
+      effect: NoSchedule
+  endpoint:
+    port: 8000
+    type: ClusterIP
+  modelCache:
+    claimName: llmkube-model-cache
+    prefetch: true
+  resources:
+    gpu: 1
+    cpu: "2"
+    memory: 24Gi
+    memoryLimit: 24Gi
+  parallelSlots: 10
+  startupTimeout: 45m
+  # Roll only when vllm:num_requests_running is 0, else after 15 min.
+  rolloutPolicy:
+    waitForIdle: true
+    idleTimeoutSeconds: 900
+  radianceConfig:
+    additionalModels:
+      - name: qwen3.8-27b-radiance
+        modelRef: qwen3.8-27b-iqr-v4-radiance
+        file: qwen3.8-27b-iq4r-s-v4.rad
+      - name: muse-glimmer-1.5-30b
+        modelRef: muse-glimmer-1.5-30b
+    config: |
+      server:
+        no-cors: true
+      memory:
+        gpu-headroom-mib: 24 # The old qwen4 value; the owner set it (2026-12-24).
+        host-mib: 22528 # Pinned host RAM cap, from the qwen4 service.
+      groups:
+        radiance-fleet:
+          exclusive: # One model resident at a time, as the old ModelPool did.
+            - qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance
+            - qwen3.8-27b-radiance
+            - muse-glimmer-1.5-30b
+      models:
+        qwen4-35b-a3b-iqr-v4-stilldeadcode-radiance:
+          <<: &qwen_shared # The 22 keys both qwen models share; defined once, merged into the 27b entry.
+            tp: 1
+            kv-cache-dtype: i8
+            num-speculative-tokens: auto
+            embedding-placement: ram
+            vision-tower-placement: ram
+            chat-template-kwargs: {"preserve_thinking":true}
+            temp: 1.0
+            top-k: 20
+            top-p: 0.95
+            min-p: 0.0
+            presence-penalty: 0.0
+            repetition-penalty: 1.0
+            mm-max-patches: 16384
+            image-min-pixels: 65536
+            image-max-pixels: 4194304
+            video-min-pixels: 4096
+            video-max-pixels: 100663296
+            video-fps: 2
+            video-min-frames: 4
+            video-max-frames: 128
+            video-max-frame-tokens: 768
+            max-source-pixels: 67108864
+          aliases:
+            - qwen4-35b-a3b-radiance # Public id kept 1-to-1 for the router backendModelID.
+          max-model-len: 850100
+          max-num-seqs: 10
+          draft-window: adaptive
+          ngram-placement: disk
+          prefix-cache-mib: 14336
+          prefix-cache-ttl: 0
+          checkpoint-draft-window: true
+          checkpoint-policy: tip-only
+          prefix-resume: nearest
+          reasoning-effort: high
+        qwen3.8-27b-radiance:
+          <<: *qwen_shared # The same 22 keys as the qwen4 entry.
+          max-model-len: 200000
+          max-num-seqs: 6
+          override-chat-template: /chat-template/ffba7aa4ee3093e1/chat_template.jinja
+          reasoning-effort: medium
+          prefix-cache-mib: 16384
+        muse-glimmer-1.5-30b:
+          tp: 1
+          max-model-len: 800000
+          max-num-seqs: 10
+          max-num-batched-tokens: 4096
+          kv-cache-dtype: i8
+          num-speculative-tokens: auto
+          draft-window: adaptive
+          draft-hybrid: on
+          prefix-resume: nearest
+          prefix-cache-mib: 12288
+          vision-tower-placement: ram
+          temp: 1.0
+          top-k: 64
+          top-p: 0.95
+          min-p: 0.0
+          presence-penalty: 0.0
+          repetition-penalty: 1.0
+          reasoning-effort: medium
+  env:
+    - name: TZ
+      value: Asia/Singapore
+    - name: HOME
+      value: /tmp
+    - name: XDG_CACHE_HOME
+      value: /tmp
+    - name: HF_HUB_OFFLINE
+      value: "1"
+    - name: TMPDIR
+      value: /tmp
+  extraVolumes:
+    - name: chat-template
+      persistentVolumeClaim:
+        claimName: llmkube-templates
+        readOnly: true
+    - name: tmp
+      emptyDir:
+        sizeLimit: 1Gi
+  extraVolumeMounts:
+    - name: chat-template
+      mountPath: /chat-template
+      readOnly: true
+    - name: tmp
+      mountPath: /tmp
+  probeOverrides:
+    startup:
+      httpGet:
+        path: /health
+        port: 8000
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 270
+    readiness:
+      httpGet:
+        path: /health
+        port: 8000
+      periodSeconds: 10
+      timeoutSeconds: 5
+    liveness:
+      httpGet:
+        path: /health
+        port: 8000
+      periodSeconds: 30
+      timeoutSeconds: 5
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: ${APP_UID_LLMKUBE:=65536}
+    runAsGroup: ${APP_UID_LLMKUBE:=65536}
+    fsGroup: ${APP_UID_LLMKUBE:=65536}
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: ${APP_UID_LLMKUBE:=65536}
+    runAsGroup: ${APP_UID_LLMKUBE:=65536}
+    readOnlyRootFilesystem: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+      add:
+        - IPC_LOCK
+    seccompProfile:
+      type: Localhost
+      localhostProfile: radiance/deploy/compose/seccomp-radiance.json # Node-local profile for io_uring/mbind, as the qwen4 service used.
+---
+# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/gateway.networking.k8s.io/httproute_v1.json
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: radiance
+  namespace: llmkube
+spec:
+  hostnames: ["${APP_DNS_RADIANCE:=radiance}"]
+  parentRefs:
+    - name: envoy-internal
+      namespace: ingress
+  rules:
+    - backendRefs:
+        - name: radiance
+          port: 8000
