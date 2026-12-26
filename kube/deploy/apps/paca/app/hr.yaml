@@ -297,7 +297,7 @@ spec:
           app:
             image:
               repository: docker.io/valkey/valkey
-              tag: "8-alpine@sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1"
+              tag: "9-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c"
             command: ["valkey-server", "--appendonly", "no", "--save", '""', "--requirepass", "$(VALKEY_PASSWORD)"] # the shell expands the password into argv; env and /proc readers are same-trust-domain in this single-container pod
             env:
               TZ: "${CONFIG_TZ}"
