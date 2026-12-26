@@ -1,0 +1,11 @@
+---
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: SnapshotSchedule
+metadata:
+  name: "${PVC}-kopia-r2"
+spec:
+  policyRef:
+    name: "${PVC}-kopia"
+  schedule:
+    cron: "${CRON:=0 */12 * * *}" # 8am & 8pm GMT+8
+    runOnCreate: false

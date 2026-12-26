@@ -1,0 +1,30 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kopiur
+  namespace: kopiur
+spec:
+  # the chart pins all images by digests, so no image overrides here
+  chartRef:
+    kind: OCIRepository
+    name: kopiur
+  values:
+    # cluster scope so the operator reconciles Repository/Snapshot/Restore in every app namespace
+    installScope: cluster
+    podLabels:
+      egress.home.arpa/apiserver: allow # controller watches API, mints jobs and certs
+      prom.home.arpa/kps: allow # prometheus scrapes controller metrics on 8081
+    webhook:
+      podLabels:
+        ingress.home.arpa/apiserver: allow # api server calls the admission webhook on 8443
+        egress.home.arpa/apiserver: allow # webhook reads API for tenancy checks
+        prom.home.arpa/kps: allow # prometheus scrapes webhook metrics on 8443
+      # the operator mints its own webhook certs, so no cert-manager step
+      tls:
+        mode: self
+    monitoring:
+      serviceMonitor:
+        enabled: true
+      prometheusRule:
+        enabled: true
