@@ -1,0 +1,472 @@
+---
+# Talos 1.15 multi-doc machine config; pipeline: .taskfiles/talos/Taskfile.dist.yaml; decisions: docs/adr/0013-target-talos-1-15-native-docs-per-node-layout.md (amends ADR 0011).
+version: v1alpha1
+machine:
+  type: {{ ENV.MACHINE_TYPE }} # controlplane or worker
+  token: op://biohazard/.biohazard-talos/Secrets/trustdinfo_token # trustd token for the machine certificate CSR
+  ca:
+    crt: op://biohazard/.biohazard-talos/Secrets/certs_os_crt # base64; legacy fields stay base64
+{% if ENV.MACHINE_TYPE == 'controlplane' %}
+    key: op://biohazard/.biohazard-talos/Secrets/certs_os_key # base64; controlplane only, matching talhelper generate (worker.go:38 omits the worker key)
+{% endif %}
+  certSANs:
+    - {{ ENV.IP_CLUSTER_VIP }} # cluster VIP
+    - {{ ENV.IP_ROUTER_VLAN_K8S }} # router IP on the k8s VLAN
+    - c.{{ ENV.DNS_CLUSTER }} # cluster endpoint name
+    - 127.0.0.1 # KubePrism loopback; KubePrism is off but the SAN stays as today
+    - tailscale-operator-k8s # tailscale operator short name
+    - tailscale-operator-k8s.{{ ENV.DNS_TS }} # tailscale operator FQDN
+  kubelet: # legacy retained: extraMounts has no multi-doc equivalent (ADR 0011 decision 2)
+    image: ghcr.io/siderolabs/kubelet:v1.35.4 # pinned k8s version (ADR 0011 decision 4)
+    extraConfig:
+      maxPods: 200
+      serializeImagePulls: false # pull images in parallel
+      imageGCLowThresholdPercent: 70 # start image GC below 70% disk use
+      imageGCHighThresholdPercent: 90 # force image GC above 90% disk use
+      kubeReserved:
+        cpu: 50m
+        memory: 1Gi
+        ephemeral-storage: 512Mi
+      systemReserved:
+        cpu: 50m
+        memory: 1Gi
+        ephemeral-storage: 512Mi
+      evictionHard:
+        nodefs.available: "5%" # evict when node filesystem free space drops below 5%
+      evictionMinimumReclaim:
+        memory.available: "1Gi" # reclaim at least 1Gi memory on eviction
+        nodefs.available: "1Gi" # reclaim at least 1Gi node filesystem on eviction
+    extraMounts: # no multi-doc equivalent exists for extraMounts (ADR 0011 decision 2)
+      - type: bind
+        options: [bind, rw, exec, suid]
+        source: /run/kubelet-logs-pods # host log dir
+        destination: /var/log/pods # kubelet pod log dir
+  systemDiskEncryption: # legacy retained: LUKS2 TPM on already-provisioned disks (ADR 0011 decision 2)
+    ephemeral: &fde
+      provider: luks2
+      keys:
+        - slot: 0
+          tpm: {}
+    state: *fde
+cluster:
+  token: op://biohazard/.biohazard-talos/Secrets/secrets_bootstraptoken # bootstrap token for node joins
+---
+apiVersion: v1alpha1
+kind: KubeClusterConfig
+clusterName: {{ ENV.CLUSTER }}
+endpoint: https://c.{{ ENV.DNS_CLUSTER }}:6443
+---
+apiVersion: v1alpha1
+kind: KubeAPIServerCAConfig
+{% if ENV.MACHINE_TYPE == 'controlplane' %}
+issuingCA:
+  cert: op://biohazard/.biohazard-talos/Secrets/certs_k8s_crt # base64 in 1P; the taskfile yq step decodes it to PEM
+  key: op://biohazard/.biohazard-talos/Secrets/certs_k8s_key # base64 in 1P; the taskfile yq step decodes it to PEM
+{% else %}
+acceptedCAs: # workers need the k8s CA to validate the apiserver serving certificate
+  - op://biohazard/.biohazard-talos/Secrets/certs_k8s_crt # base64 in 1P; the taskfile yq step decodes it to PEM
+{% endif %}
+{% if ENV.MACHINE_TYPE == 'controlplane' %}
+---
+apiVersion: v1alpha1
+kind: EtcdMemberConfig # native 1.15 replacement for legacy cluster.etcd; controlplane-only doc (ADR 0013)
+advertisedSubnets:
+  - {{ ENV.IP_ROUTER_VLAN_K8S_CIDR }} # etcd advertises on the k8s VLAN only
+extraArgs:
+  quota-backend-bytes: "4294967296" # 4 GiB quota; max recommended is 8 GiB
+  listen-metrics-urls: "http://0.0.0.0:2381" # etcd metrics scrape endpoint
+  heartbeat-interval: "500" # etcd heartbeat interval in ms
+  election-timeout: "5000" # etcd election timeout in ms
+---
+apiVersion: v1alpha1
+kind: EtcdCAConfig # required alongside EtcdMemberConfig (container/validate.go:629-630); issuingCA decodes via the DECODE_PEM yq step
+issuingCA:
+  cert: op://biohazard/.biohazard-talos/Secrets/certs_etcd_crt # base64 in 1P; the taskfile yq step decodes it to PEM
+  key: op://biohazard/.biohazard-talos/Secrets/certs_etcd_key # base64 in 1P; the taskfile yq step decodes it to PEM
+---
+apiVersion: v1alpha1
+kind: KubeAggregatorCAConfig
+issuingCA:
+  cert: op://biohazard/.biohazard-talos/Secrets/certs_k8saggregator_crt # base64 in 1P; the taskfile yq step decodes it to PEM
+  key: op://biohazard/.biohazard-talos/Secrets/certs_k8saggregator_key # base64 in 1P; the taskfile yq step decodes it to PEM
+---
+apiVersion: v1alpha1
+kind: KubeServiceAccountConfig
+issuer:
+  issuerURL: https://c.{{ ENV.DNS_CLUSTER }}:6443 # service account token issuer URL
+  privateKey: op://biohazard/.biohazard-talos/Secrets/certs_k8sserviceaccount_key # base64 in 1P; the taskfile yq step decodes it to PEM
+---
+apiVersion: v1alpha1
+kind: KubeEtcdEncryptionConfig # secretbox encryption at rest for secrets; the cluster had none before, identity keeps old plaintext readable
+config:
+  resources:
+    - resources:
+        - secrets
+      providers:
+        - secretbox:
+            keys:
+              - name: key2 # key name for future rotation
+                secret: op://biohazard/.biohazard-talos/Secrets/secrets_secretboxencryptionsecret # base64 32-byte key from 1P
+        - identity: {} # keeps pre-existing plaintext secrets readable
+---
+apiVersion: v1alpha1
+kind: KubeAPIServerConfig
+image: registry.k8s.io/kube-apiserver:v1.35.4 # pinned k8s version (ADR 0011 decision 4)
+resources:
+  requests:
+    cpu: 200m
+    memory: 4Gi
+  limits:
+    memory: 4Gi
+extraArgs:
+  audit-log-path: /dev/null # audit log to disk would hurt disk health
+  feature-gates: MutatingAdmissionPolicy=true,ResourceHealthStatus=true,CrossNamespaceVolumeDataSource=true # only non-default gates; default-on gates omitted
+  runtime-config: admissionregistration.k8s.io/v1beta1=true # keep the v1beta1 MAP API enabled as today; paca and cryptpad apply v1beta1 MAP resources
+certExtraSANs:
+  - {{ ENV.IP_CLUSTER_VIP }} # cluster VIP
+  - {{ ENV.IP_ROUTER_VLAN_K8S }} # router IP on the k8s VLAN
+  - c.{{ ENV.DNS_CLUSTER }} # cluster endpoint name
+  - 127.0.0.1 # KubePrism loopback; kept in the SAN list as today
+  - tailscale-operator-k8s # tailscale operator short name
+  - tailscale-operator-k8s.{{ ENV.DNS_TS }} # tailscale operator FQDN
+---
+apiVersion: v1alpha1
+kind: KubeAuditPolicyConfig
+configuration:
+  apiVersion: audit.k8s.io/v1
+  kind: Policy
+  rules:
+    - level: None # audit logging disabled for disk health
+---
+apiVersion: v1alpha1
+kind: KubeControllerManagerConfig
+image: registry.k8s.io/kube-controller-manager:v1.35.4 # pinned k8s version (ADR 0011 decision 4)
+extraArgs:
+  feature-gates: CrossNamespaceVolumeDataSource=true # alpha gate, default false
+---
+apiVersion: v1alpha1
+kind: KubeSchedulerConfig
+image: registry.k8s.io/kube-scheduler:v1.35.4 # pinned k8s version (ADR 0011 decision 4)
+config:
+  apiVersion: kubescheduler.config.k8s.io/v1
+  kind: KubeSchedulerConfiguration
+  profiles:
+    - schedulerName: default-scheduler
+      plugins:
+        score:
+          disabled:
+            - name: ImageLocality # favors nodes that already hold images; irrelevant with Spegel
+      pluginConfig:
+        - name: PodTopologySpread
+          args:
+            defaultingType: List
+            defaultConstraints:
+              - maxSkew: 1
+                topologyKey: kubernetes.io/hostname
+                whenUnsatisfiable: DoNotSchedule
+              - maxSkew: 3
+                topologyKey: topology.kubernetes.io/zone
+                whenUnsatisfiable: ScheduleAnyway
+---
+apiVersion: v1alpha1
+kind: KubeTalosAPIAccessConfig # doc presence enables access; legacy machine.features.kubernetesTalosAPIAccess.enabled true
+allowedRoles:
+  - os:admin
+  - os:operator
+allowedKubernetesNamespaces:
+  - system-upgrade-controller
+  - talos-backup
+  - code-server
+  - talosctl-image-pull-agent
+---
+apiVersion: v1alpha1
+kind: KubeProxyConfig # controlplane-only doc; migrates cluster.proxy.disabled true (Cilium kubeProxyReplacement replaces kube-proxy)
+enabled: false
+---
+apiVersion: v1alpha1
+kind: LinkAliasConfig
+name: bond0-intel # alias for the onboard Intel 1GbE port; alias selectors only match physical links, so `physical: true` is implicit
+selector:
+  match: link.driver == "e1000e"
+---
+apiVersion: v1alpha1
+kind: LinkAliasConfig
+name: bond0-mellanox # alias for the Mellanox ConnectX port; physical match is implicit
+selector:
+  match: link.driver == "mlx4_core"
+---
+apiVersion: v1alpha1
+kind: BondConfig
+name: bond0
+links:
+  - bond0-intel # onboard Intel 1GbE; the primary field below keeps it the active slave
+  - bond0-mellanox # Mellanox ConnectX
+bondMode: active-backup
+miimon: 100 # link monitoring every 100ms
+primary: bond0-intel # Intel-first preference restored in 1.15 (bond.go BondPrimary); each fixed alias matches one link, so %d adds nothing here (ADR 0013)
+primaryReselect: better # fail back to primary when it recovers; effective in 1.15 because primary is set
+mtu: 1500
+---
+apiVersion: v1alpha1
+kind: BridgeConfig
+name: br0 # skeleton without addresses; each per-node file merges its address in field-wise (ADR 0013)
+links:
+  - bond0
+stp:
+  enabled: true # spanning tree protocol on the bridge
+mtu: 1500
+routes:
+  - destination: {{ ENV.IP_ROUTER_VLAN_K8S_CIDR }}
+    metric: 1 # k8s VLAN route, preferred
+  - destination: {{ ENV.IP_ROUTER_VLAN_K8S_LEGACY_PVE_CIDR }} # legacy PVE VLAN route
+  - gateway: {{ ENV.IP_ROUTER_VLAN_K8S }} # default route via the router (no destination: 0.0.0.0/0 is rejected as unspecified)
+---
+apiVersion: v1alpha1
+kind: DHCPv4Config
+name: br0 # DHCP for other IPs, IPv6 and dynamic DHCP DNS
+---
+apiVersion: v1alpha1
+kind: Layer2VIPConfig
+name: {{ ENV.IP_CLUSTER_VIP }} # cluster VIP advertised on br0
+link: br0
+{% endif %}
+---
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+nodeIP:
+  validSubnets:
+    - {{ ENV.IP_ROUTER_VLAN_K8S_CIDR }} # pick the node IP from the k8s VLAN only
+{% if ENV.MACHINE_TYPE == 'controlplane' %}
+labels: # role label; the NoSchedule taint is omitted so control planes stay schedulable (ADR 0011 decision 3)
+  node-role.kubernetes.io/control-plane: ""
+{% endif %}
+---
+apiVersion: v1alpha1
+kind: KubeNetworkConfig
+podSubnets:
+  - {{ ENV.IP_POD_CIDR_V4 }}
+serviceSubnets:
+  - {{ ENV.IP_SVC_CIDR_V4 }}
+nodeCIDRMaskSizeIPv4: 24 # per-node pod CIDR mask; same value the old controller-manager extraArgs set (rendered as node-cidr-mask-size-ipv4)
+---
+apiVersion: v1alpha1
+kind: ResolverConfig
+nameservers:
+  - address: {{ ENV.IP_ROUTER_VLAN_K8S }} # router DNS on the k8s VLAN
+searchDomains:
+  disableDefault: true # no default search domain
+hostDNS:
+  enabled: true
+  resolveMemberNames: true # resolve cluster member names through kubeDNS
+  forwardKubeDNSToHost: false # do not forward cluster DNS to the host resolver
+---
+apiVersion: v1alpha1
+kind: TimeSyncConfig
+ntp:
+  servers:
+    - {{ ENV.IP_ROUTER_VLAN_K8S }} # router NTP on the k8s VLAN
+bootTimeout: 2m # unlock boot after 2m even if time is not synced
+# Commented-out module examples kept from talconfig.yaml:
+#   - name: nct6683
+#     parameters: ["force=on"]
+#   - name: e1000e
+#     parameters: ["Node=0"]
+---
+apiVersion: v1alpha1
+kind: KernelModuleConfig
+name: nbd # Ceph RBD CSI gets noisy without this
+# multipath removed per owner directive (ADR 0013): dm_multipath and dm_round-robin docs dropped; nbd above is the Ceph RBD fix, not a multipath module.
+---
+apiVersion: v1alpha1
+kind: UdevRulesConfig
+rules:
+  - SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL!="rbd*", ATTR{queue/scheduler}="none" # none scheduler is optimal for Ceph and ZFS
+  - SUBSYSTEM=="drm", GROUP="44", MODE="0660" # allow GID 44 (video) to use the Intel GPU
+---
+apiVersion: v1alpha1
+kind: SysfsConfig
+params:
+  kernel.mm.hugepages.hugepages-1048576kB.nr_hugepages: 4 # 4 x 1GiB hugepages
+  kernel.mm.hugepages.hugepages-2048kB.nr_hugepages: 1024 # 1024 x 2MiB hugepages
+---
+apiVersion: v1alpha1
+kind: CPUScalingConfig # native cpufreq tuning replacing the sysfs cpufreq line (ADR 0013; website cpuscalingconfig.md)
+name: all-cores # dorothy's node file overrides this same-named doc via field-wise merge
+selector:
+  match: "true" # match every cpufreq policy on the node
+energyPerformancePreference: balance_power # prefer energy efficiency on all CPUs; no governor override (minimal)
+---
+apiVersion: v1alpha1
+kind: SysctlConfig
+params:
+  user.max_user_namespaces: "11255" # raise the user namespace limit; also allows gvisor
+---
+apiVersion: v1alpha1
+kind: StaticHostConfig
+name: {{ ENV.IP_CLUSTER_VIP }}
+hostnames:
+  - c.{{ ENV.DNS_CLUSTER }}
+---
+apiVersion: v1alpha1
+kind: StaticHostConfig
+name: {{ ENV.IP_ROUTER_VLAN_K8S_PREFIX }}1
+hostnames:
+  - c.{{ ENV.DNS_CLUSTER }}
+---
+apiVersion: v1alpha1
+kind: StaticHostConfig
+name: {{ ENV.IP_ROUTER_VLAN_K8S_PREFIX }}2
+hostnames:
+  - c.{{ ENV.DNS_CLUSTER }}
+---
+apiVersion: v1alpha1
+kind: StaticHostConfig
+name: {{ ENV.IP_ROUTER_VLAN_K8S_PREFIX }}3
+hostnames:
+  - c.{{ ENV.DNS_CLUSTER }}
+---
+apiVersion: v1alpha1
+kind: StaticHostConfig
+name: {{ ENV.IP_HERCULES }}
+hostnames:
+  - hercules.mesh.cilium.io
+---
+apiVersion: v1alpha1
+kind: StaticHostConfig
+name: {{ ENV.IP_TRUENAS }}
+hostnames:
+  - nas.{{ ENV.DNS_MAIN }}
+---
+apiVersion: v1alpha1
+kind: EtcFileConfig
+name: nfsmount.conf
+mode: 0o644
+contents: |
+  [ NFSMount_Global_Options ]
+  nfsvers=4.2
+  hard=True
+  noatime=True
+  nodiratime=True
+  nconnect=8
+---
+apiVersion: v1alpha1
+kind: CRICustomizationConfig # containerd fragment for Spegel and gvisor; the runsc TOML files stay in the gvisor machine.files patch
+name: spegel # fragment file is spegel.part (was 20-customization.part); parts merge lexicographically by name, so this fragment keeps its last-place precedence
+content: |
+  [plugins."io.containerd.cri.v1.images"]
+    discard_unpacked_layers = false # Spegel keeps unpacked layers
+  [plugins."io.containerd.cri.v1.runtime"]
+    device_ownership_from_security_context = true # honor pod security context device ownership
+  [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-systrap]
+    runtime_type = "io.containerd.runsc.v1"
+    runtime_path = "/var/lib/gvisor/current/containerd-shim-runsc-v1"
+    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-systrap.options]
+      TypeUrl = "io.containerd.runsc.v1.options"
+      ConfigPath = "/var/etc/cri/conf.d/gvisor-runsc-systrap.toml"
+  [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-kvm]
+    runtime_type = "io.containerd.runsc.v1"
+    runtime_path = "/var/lib/gvisor/current/containerd-shim-runsc-v1"
+    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-kvm.options]
+      TypeUrl = "io.containerd.runsc.v1.options"
+      ConfigPath = "/var/etc/cri/conf.d/gvisor-runsc-kvm.toml"
+  [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-kvm-exclusive]
+    runtime_type = "io.containerd.runsc.v1"
+    runtime_path = "/var/lib/gvisor/current/containerd-shim-runsc-v1"
+    [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.runsc-kvm-exclusive.options]
+      TypeUrl = "io.containerd.runsc.v1.options"
+      ConfigPath = "/var/etc/cri/conf.d/gvisor-runsc-kvm-exclusive.toml"
+---
+apiVersion: v1alpha1
+kind: KubeStaticPodConfig
+name: net-jank
+pod:
+  apiVersion: v1
+  kind: Pod
+  metadata:
+    name: "net-jank"
+    namespace: "kube-system"
+  spec:
+    hostNetwork: true
+    hostPID: true
+    restartPolicy: OnFailure
+    containers:
+      - &ct
+        name: bridge-mac-set
+        image: nixery.dev/shell/gnugrep/gawk/findutils/iproute2/bridge-utils/ethtool:latest@sha256:abf1110019729853e21cf836ed0312709ade3f3e142ef33adf1e9d747cc788e8 # digest-pinned tools image
+        command: ["/bin/sh", "-c"]
+        args:
+          - |
+            duration=600
+            endTime=$(( $(date +%s) + duration ))
+            while [ $(date +%s) -lt $endTime ]; do
+              for br in $(brctl show | awk '!/bridge name/' | awk '/^[[:alnum:]]/{print $1}'); do
+                ip link show dev $br
+                ip link set $br address $(brctl showmacs $br | grep "0.00" | grep "  1" | grep "yes" | head -n 1 | awk '{print $2}')
+                ip link show dev $br
+              done
+              sleep 5
+            done
+        securityContext:
+          privileged: true
+        resources:
+          requests:
+            cpu: "0m"
+            memory: "0Mi"
+          limits:
+            cpu: "500m"
+            memory: "128Mi"
+      - <<: *ct
+        name: e1000e-fix
+        args:
+          - |
+            find /sys/class/net/*/device/driver/module/drivers -maxdepth 1 -path "*e1000e*" | awk -F'/' '{print $5}' | xargs -I% sh -c "
+            echo '% - BEFORE' &&
+            echo '==========' &&
+            ethtool -k % &&
+            echo '==========' &&
+            echo 'Disabling offloads for %...' &&
+            ethtool -K % tso off gso off gro off &&
+            echo '==========' &&
+            echo '% - AFTER' &&
+            echo '=========='"
+        volumeMounts:
+          - name: netfs
+            mountPath: /host/net
+            readOnly: true
+          - name: procfs
+            mountPath: /host/proc
+            readOnly: true
+    volumes:
+      - name: netfs
+        hostPath:
+          type: Directory
+          path: /sys
+          readOnly: true
+      - name: procfs
+        hostPath:
+          type: Directory
+          path: /proc
+          readOnly: true
+---
+apiVersion: v1alpha1
+kind: WatchdogTimerConfig # migrates the standalone watchdog.yaml
+device: /dev/watchdog0
+timeout: 5m
+---
+apiVersion: v1alpha1
+kind: ExtensionServiceConfig # lldpd daemon; the lldpd system extension ships in both schematics
+name: lldpd
+configFiles:
+  - mountPath: /usr/local/etc/lldpd/lldpd.conf
+    content: |
+      configure lldpd portidsubtype ifname
+      configure system description "Talos Node"
+---
+{% set DISK_MATCH = 'disk.transport == "nvme" && disk.size <= uint(600000000000)' if ENV.MACHINE_TYPE == 'controlplane' else 'disk.transport == "nvme" && disk.size <= uint(2100000000000)' %}
+apiVersion: v1alpha1
+kind: UnattendedInstallConfig
+installer:
+  image: factory.talos.dev/metal-installer-secureboot/{{ ENV.SCHEMATIC }}:v1.15.0 # secureboot factory installer; Talos version pinned in .mise.toml
+provisioning:
+  diskSelector:
+    match: '{{ DISK_MATCH }}' # CEL disk selector; size bounds are bytes (legacy humanize GB = 10^9); wipe unset = 1.15 default true

@@ -1,0 +1,20 @@
+---
+# Dorothy factory schematic: kernel args + system extensions (carried over unchanged from talconfig.yaml).
+customization:
+  extraKernelArgs:
+    # maybe KubeVirt PCIe passthrough?
+    - intel_iommu=on
+    - iommu=pt
+    - initcall_blacklist=algif_aead_init,esp4,esp6,rxrpc # https://copy.fail & Dirty Frag
+  systemExtensions:
+    officialExtensions:
+      - siderolabs/iscsi-tools
+      - siderolabs/lldpd
+      - siderolabs/kata-containers
+      - siderolabs/intel-ucode
+      - siderolabs/i915
+      - siderolabs/intel-ice-firmware
+      - siderolabs/mei # Intel 12 gen & newer
+      - siderolabs/thunderbolt
+      # - siderolabs/nonfree-kmod-nvidia-production
+      # - siderolabs/nvidia-container-toolkit-production

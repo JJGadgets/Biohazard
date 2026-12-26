@@ -32,12 +32,11 @@ experimental = true # Cargo backend
 "aqua:kubernetes-sigs/kustomize" = ["5.3.0"]
 "aqua:helm" = ["4.3.3"]
 "aqua:fluxcd/flux2" = ["2.10.2"]
-"aqua:siderolabs/talos" = ["1.13.0"]
-"aqua:budimanjojo/talhelper" = ["3.1.17"]
+"aqua:siderolabs/talos" = ["1.15.0"] # talosctl 1.15.x; pins the cluster Talos target
 "aqua:go-task/task" = ["3.55.0"]
 "aqua:stern" = ["1.35.0"]
 "aqua:cilium/cilium-cli"= ["0.20.3"]
-"aqua:1password/cli" = "latest"
+"aqua:1password/cli" = ["2.44.0"] # exact pin; mise cannot resolve "latest" for this aqua package
 "aqua:restic" = ["0.20.0"]
 "aqua:derailed/k9s" = ["0.60.0"]
 soft-serve = ["0.12.4"]
@@ -87,6 +86,23 @@ node = ["24.24.0"]
 "aqua:sharkdp/fd" = ["10.5.2"]
 "npm:opencode-ai" = ["1.19.6"]
 "npm:@earendil-works/pi-coding-agent" = ["1.10.0"]
+
+# minijinja-cli supply-chain pin: exact version + author repo + per-platform sha256 from the release sha256.sum; cargo:minijinja-cli is the fallback backend.
+[tools."github:mitsuhiko/minijinja"]
+version = "3.1.0"
+version_prefix = ""
+
+[tools."github:mitsuhiko/minijinja".platforms."macos-arm64"]
+checksum = "sha256:a6635d71a21b89ce5276b66ce7795ff32d988a61afc38cc63e6bc5e900d3ee02"
+
+[tools."github:mitsuhiko/minijinja".platforms."macos-x64"]
+checksum = "sha256:6de53750a1d58bdfcbef300ddd48cfa771a7627b63904f202f4702474e512e5c"
+
+[tools."github:mitsuhiko/minijinja".platforms."linux-x64"]
+checksum = "sha256:a888c04a302c90ab63e0c1fd676a7e198771c15930a9e27730276589a8e4a141"
+
+[tools."github:mitsuhiko/minijinja".platforms."linux-arm64"]
+checksum = "sha256:d863547c6256887fcb3299413072134af8fef389254ed948f0a1a4e2f9ffb823"
 
 [hooks]
 postinstall = [
