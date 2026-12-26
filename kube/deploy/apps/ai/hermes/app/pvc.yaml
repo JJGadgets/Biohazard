@@ -1,0 +1,17 @@
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: "agent-misc"
+  namespace: ai
+  annotations:
+    description: "PVC for migrated agent tool caches that don't need to be backed up, like Homebrew."
+  labels:
+    app.kubernetes.io/name: hermes
+    kustomize.toolkit.fluxcd.io/prune: "Disabled"
+spec:
+  storageClassName: "block-2"
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: "55Gi" # owner copies openclaw-misc here and runs chown -R 10000:10000 before merge
