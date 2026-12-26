@@ -1,0 +1,11 @@
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository # Upstream ships this chart in Git, not as OCI.
+metadata:
+  name: pr-reviewer-chart
+  namespace: pr-reviewer
+spec:
+  interval: 1h
+  url: https://github.com/misospace/pr-reviewer-action.git
+  ref:
+    commit: 1799b9f750a28764b0afc441a7e840acbfe50137 # Same commit as both pinned OCI images.

@@ -1,0 +1,20 @@
+---
+# yaml-language-server: $schema=https://k8s-schemas.home-operations.com/gateway.networking.k8s.io/httproute_v1.json
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: webhook # GitHub intake is path-agnostic. The route matches every path.
+  namespace: pr-reviewer
+  annotations:
+    external-dns.alpha.kubernetes.io/target: "${DNS_CF:=cf}"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "true"
+spec:
+  hostnames: ["${APP_DNS_PR_REVIEWER_WEBHOOK}"]
+  parentRefs:
+    - name: envoy-external
+      namespace: ingress
+      sectionName: public
+  rules:
+    - backendRefs:
+        - name: pr-reviewer # Chart-rendered webhook Service name.
+          port: 8080

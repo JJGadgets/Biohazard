@@ -70,6 +70,9 @@ spec:
           matchExpressions:
             - key: io.kubernetes.pod.namespace
               operator: Exists
+        - matchLabels: # Worker Jobs carry a fixed managed-by label.
+            io.kubernetes.pod.namespace: pr-reviewer
+            app.kubernetes.io/managed-by: pr-reviewer-action
       toPorts:
         - ports:
             - port: "8080"
