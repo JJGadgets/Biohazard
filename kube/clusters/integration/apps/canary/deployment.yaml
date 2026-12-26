@@ -1,0 +1,44 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: canary
+  namespace: canary
+  labels:
+    app: canary # single selector label; k8s-ir allows one label requirement
+    app.kubernetes.io/part-of: integration # netpol opt-in label for consumers
+spec:
+  replicas: 1 # test 03 asserts one ready replica
+  selector:
+    matchLabels:
+      app: canary # must match the pod template labels
+  template:
+    metadata:
+      labels:
+        app: canary # matched by the Service selector
+        app.kubernetes.io/part-of: integration # lets labeled clients through the netpol
+    spec:
+      containers:
+        - name: http
+          image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1 # exact k8s-ir catalog name; oci.bzl prefixes the registry
+          command: ["httpd", "-f", "-p", "8080", "-h", "/www"] # busybox httpd serves the ConfigMap
+          ports:
+            - containerPort: 8080 # integer port; k8s-ir probes resolve numeric ports
+          readinessProbe:
+            httpGet:
+              path: / # k8s-ir requires an absolute path
+              port: 8080 # httpd listens here
+            periodSeconds: 1 # fast probes keep tests quick
+            failureThreshold: 3 # tolerate brief startup misses
+          livenessProbe:
+            tcpSocket:
+              port: 8080 # tcp probe supported in catalog mode
+            periodSeconds: 5 # gentle liveness interval
+            failureThreshold: 3 # tolerate brief misses
+          volumeMounts:
+            - name: www
+              mountPath: /www # ConfigMap projects as a volume
+      volumes:
+        - name: www
+          configMap:
+            name: canary-www # page content comes from the ConfigMap

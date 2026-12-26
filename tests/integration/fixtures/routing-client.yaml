@@ -1,0 +1,16 @@
+---
+# Client pod that fetches the canary through the Service ClusterIP
+apiVersion: v1
+kind: Pod
+metadata:
+  name: canary-check
+  namespace: canary
+  labels:
+    app.kubernetes.io/part-of: integration # matches the canary netpol pair
+spec:
+  restartPolicy: Never # one-shot check; k8s-ir requires Never or OnFailure
+  containers:
+    - name: check
+      image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1 # catalog image with wget
+      # Retry up to 10 times so a slow proxy does not fail the test
+      command: ["sh", "-c", "i=0; until wget -q -T 5 -O - http://canary/; do i=$((i+1)); [ $i -ge 10 ] && exit 1; sleep 1; done"]

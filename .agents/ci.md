@@ -5,8 +5,11 @@
   - The old GitHub Actions Renovate workflow is removed. The renovate-rebase automerge helper stays in GitHub Actions.
 - **Flux Localhost Build** — rebuilds `kube/bootstrap/flux/flux-install-localhost-manifests.yaml` on Flux version bump, opens a PR.
 - **OSTree Build** — weekly (Fri), builds and pushes OSTree images to GHCR.
+- **Integration Tests** — applies `kube/clusters/integration` against the k8s-ir mock API (pinned submodule SHA) on ubuntu-latest: render, apply, canary Ready, Service routing, plus guarded netpol-deny and Flux-reconcile stretch tests. Builds with Bazel+Nix; fork-safe with zero secrets and `contents: read`. See ADR-0007 and `tests/integration/README.md`.
 
 ## Change verification
+
+- Integration tests: changes under `kube/clusters/integration`, `tests/integration`, `.taskfiles/integration`, `Taskfile.dist.yaml`, or the integration workflow must pass the Integration Tests workflow; GHA is the authoritative runtime verifier because k8s-ir cannot run natively on macOS (needs an amd64 Linux VM locally).
 
 - App structure conformance: Kustomizations rendering app manifests (`spec.path` under `kube/deploy/apps/`) outside `flux-system` must have a `vars.yaml` provider for their namespace (Flux resolves `postBuild.substituteFrom` in the referring Kustomization's namespace, and `SubstituteReference` has no namespace field). Run `task k8s:conformance` locally; the App Conformance workflow enforces it on PRs. Offline render gates cannot catch a missing `vars.yaml` (flate auto-skips Secret lookups).
 
