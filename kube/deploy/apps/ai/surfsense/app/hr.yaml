@@ -1,0 +1,135 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s-labs/helm-charts/app-template-5.0.1/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app surfsense
+  namespace: &ns ai
+spec:
+  interval: 5m
+  chartRef:
+    kind: OCIRepository
+    name: app-template
+    namespace: *ns
+  values:
+    controllers:
+      app:
+        type: deployment
+        replicas: 1
+        strategy: Recreate # The single replica exclusively owns its RWO data PVC
+        pod:
+          labels:
+            ingress.home.arpa/envoy-internal: allow # Envoy internal ingress opt-in
+            ai.internal/llmkube: allow # LLMKube router egress opt-in
+        containers:
+          app:
+            image:
+              repository: ghcr.io/modsetter/surfsense
+              tag: 2.4.0@sha256:8e8686e27f40d6b606044451938cb7f961a9c7f628ce45e30ec71c58d8c093ef
+            env:
+              TZ: "${CONFIG_TZ}"
+              SURFSENSE_AUTH: "none" # Authentik forward-auth is the only sign-in
+              SURFSENSE_ALLOWED_HOSTS: "${APP_DNS_SURFSENSE:=surfsense}" # DNS-rebinding guard, required with AUTH=none
+              SURFSENSE_LOCAL_PUBLIC_PORT: "80" # Image default 4929 is Compose's published port; in-cluster Service serves 80
+            securityContext: &sc
+              readOnlyRootFilesystem: true
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: 100m
+                memory: 2Gi
+              limits:
+                cpu: "4"
+                memory: 8Gi # Initial estimates, tune from app Settings > Resources (image carries torch-CPU + Docling + bundled models)
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/health
+                    port: 80
+                  periodSeconds: 5
+                  initialDelaySeconds: 10
+                  failureThreshold: 120 # First start runs SQLite migrations + parser pack load
+              liveness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/health
+                    port: 80
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+              readiness:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /api/health
+                    port: 80
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+    service:
+      app:
+        controller: app
+        ports:
+          http:
+            port: 80
+            targetPort: 80
+            protocol: HTTP
+            appProtocol: http
+    route:
+      app:
+        hostnames: ["${APP_DNS_SURFSENSE:=surfsense}"]
+        parentRefs:
+          - name: envoy-internal
+            namespace: ingress
+            sectionName: internal
+    persistence:
+      data:
+        existingClaim: surfsense-data
+        globalMounts:
+          - subPath: data
+            path: /data # SQLite, embeddings, secret, access.json, models, home
+      tmp:
+        type: emptyDir
+        sizeLimit: 1Gi # Disk-backed for Docling/Office temp files; scaffold default is Memory/16Mi
+        globalMounts:
+          - path: /tmp
+    defaultPodOptions:
+      automountServiceAccountToken: false # SurfSense needs no Kubernetes API access
+      enableServiceLinks: false # SurfSense needs no Kubernetes service discovery
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      runtimeClassName: gvisor # Agent runtime executes shell commands; deeptutor precedent
+      terminationGracePeriodSeconds: 30 # Matches upstream compose for clean supervisor shutdown
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: &uid 1000 # Image user surfsense
+        runAsGroup: *uid
+        fsGroup: *uid
+        fsGroupChangePolicy: Always
+        seccompProfile: { type: "RuntimeDefault" }
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: "fuckoff.home.arpa/{{ .Release.Name }}"
+                    operator: DoesNotExist
+    networkpolicies:
+      same-ns:
+        podSelector: {}
+        policyTypes: [Ingress, Egress]
+        rules:
+          ingress:
+            - from:
+                - podSelector: {}
+          egress:
+            - to:
+                - podSelector: {}
