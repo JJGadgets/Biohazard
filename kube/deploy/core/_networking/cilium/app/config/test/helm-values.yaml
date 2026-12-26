@@ -1,0 +1,33 @@
+---
+# Cluster-specific Cilium values for the `test` cluster (development/review + k8s-ir integration testing).
+# Deliberately minimal: biohazard's production tuning (native routing, kubeProxyReplacement, BGP/DSR,
+# multi-pool IPAM, dedicated API server URLs) assumes biohazard's Talos nodes and does not carry over.
+# No required ${VARS} here; extend this file once the test cluster topology is settled.
+
+## NOTE: required for Talos
+securityContext:
+  capabilities:
+    ciliumAgent: [CHOWN,KILL,NET_ADMIN,NET_RAW,IPC_LOCK,SYS_ADMIN,NET_BIND_SERVICE,SYS_RESOURCE,DAC_OVERRIDE,FOWNER,SETGID,SETUID]
+    cleanCiliumState: [NET_ADMIN,SYS_ADMIN,SYS_RESOURCE]
+cgroup:
+  autoMount:
+    enabled: false
+  hostRoot: "/sys/fs/cgroup"
+
+## NOTE: Cluster identification, mainly for ClusterMesh
+cluster:
+  name: "test"
+  id: 2
+
+## NOTE: conservative defaults for a disposable test cluster:
+## Geneve tunnel routing with kube-proxy interop; switch to native routing +
+## kubeProxyReplacement once the test nodes' topology is known.
+routingMode: tunnel
+tunnelProtocol: geneve
+ipam:
+  mode: kubernetes
+
+## NOTE: Cilium can automatically kill and respawn pods upon ConfigMap updates or other resource changes
+rollOutCiliumPods: true
+operator:
+  rollOutPods: true
