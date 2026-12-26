@@ -53,7 +53,7 @@ spec:
       PG_REPLICAS: "3"
       PG_SC: local-xfs
       PG_CONFIG_SIZE: 20Gi
-      PG_APP_CURRENT_VERSION: "ghcr.io/paca-ai/paca-api:0.23.0@sha256:3bf3e515d545769f690000debd30cd049bc0a1c9a3a09ff558bb68aa9a00f39c" # per-update backup trigger
+      PG_APP_CURRENT_VERSION: "ghcr.io/paca-ai/paca-api:0.24.0@sha256:30c38b4d99661850084ae6c50d7cc5fa02c4121d82dc37c4e015b514d019a528" # per-update backup trigger
   patches:
     - patch: |- # PHASE-1: a new cluster cannot recover-bootstrap from an empty bucket; PHASE-2 follow-up removes this patch after the first base backup
         apiVersion: postgresql.cnpg.io/v1
@@ -91,7 +91,7 @@ spec:
       SNAP: *sc
       ACCESSMODE: "ReadWriteMany"
       SNAP_ACCESSMODE: "ReadOnlyMany" # CephFS shallow snapshots are read-only
-      VS_APP_CURRENT_VERSION: "ghcr.io/paca-ai/paca-api:0.23.0@sha256:3bf3e515d545769f690000debd30cd049bc0a1c9a3a09ff558bb68aa9a00f39c" # per-update backup trigger
+      VS_APP_CURRENT_VERSION: "ghcr.io/paca-ai/paca-api:0.24.0@sha256:30c38b4d99661850084ae6c50d7cc5fa02c4121d82dc37c4e015b514d019a528" # per-update backup trigger
       RUID: &uid "1000" # files are world-readable; the restic mover only reads them
       RGID: *uid
       RFSG: *uid
