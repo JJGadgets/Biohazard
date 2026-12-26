@@ -57,11 +57,40 @@ spec:
                 cpu: "100m"
               limits:
                 memory: "2Gi"
-            # probes: # TODO: figure out UDP probes
-            #   liveness:
-            #     enabled: true
-            #   readiness:
-            #     enabled: true
+            probes:
+              liveness: &probe # A2S query probe because Kubernetes has no UDP probe type
+                enabled: true
+                custom: true
+                spec:
+                  initialDelaySeconds: 30
+                  periodSeconds: 30
+                  timeoutSeconds: 5
+                  failureThreshold: 6
+                  exec: &probeexec
+                    command:
+                      - /bin/bash
+                      - -c
+                      - |
+                        exec 3<>/dev/udp/127.0.0.1/$QUERYPORT || exit 1
+                        printf '\377\377\377\377TSource Engine Query\0' >&3 || exit 1
+                        read -t 3 -u 3 resp || true # bash keeps received bytes when read times out, and A2S responses have no newline delimiter
+                        [ -n "$resp" ]
+              readiness:
+                <<: *probe
+                spec:
+                  initialDelaySeconds: 10
+                  periodSeconds: 15
+                  timeoutSeconds: 5
+                  failureThreshold: 4
+                  exec: *probeexec
+              startup:
+                <<: *probe
+                spec:
+                  initialDelaySeconds: 30
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 180
+                  exec: *probeexec
       download:
         type: cronjob
         cronjob:
