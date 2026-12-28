@@ -34,7 +34,7 @@ spec:
                 claimName: "pg-${PG_APP_NAME}-${PG_DB_NAME}-dump-local"
           containers:
             - name: "postgres-backup"
-              image: "docker.io/prodrigestivill/postgres-backup-local:18-alpine@sha256:74868950916ef6efe03fa1a3f116d3739b89c24b0f03d4da967b56c44276cf83" # pg_dump 18 client matches the PG 18 server; 16 cannot dump PG 18
+              image: "docker.io/prodrigestivill/postgres-backup-local:19-alpine@sha256:8307d188e229d32aa948927c53c0339f7a4fe807dd2f6003499b27493a525443" # pg_dump 18 client matches the PG 18 server; 16 cannot dump PG 18
               imagePullPolicy: "IfNotPresent"
               command: ["/backup.sh"]
               volumeMounts:
