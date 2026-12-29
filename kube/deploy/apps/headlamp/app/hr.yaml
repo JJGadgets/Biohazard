@@ -73,11 +73,28 @@ spec:
             sectionName: internal
     persistence:
       tmp:
-        type: emptyDir
-        medium: Memory
-        sizeLimit: 16Mi # no advancedMounts: app-template auto-mounts this at /tmp in every controller
+        type: emptyDir # no advancedMounts: app-template auto-mounts this at /tmp in every controller
+        sizeLimit: 128Mi # headlamp copies its 31MiB frontend here at start; disk backing keeps it out of pod memory; upstream sets no limit
+      kubevirt-plugin: # ImageVolume: naval-group KubeVirt plugin files at image root
+        type: image
+        image:
+          repository: ghcr.io/naval-group/headlamp-kubevirt-oci
+          tag: v0.3.1@sha256:70fea888570df4ce93dac05eeb36150f3fa7a1e12aa74278b8ee7e34d556dc99 # v0.3.1; pinned per rule 4
+        pullPolicy: IfNotPresent
+        globalMounts:
+          - path: /headlamp/plugins/kubevirt
+            readOnly: true
     serviceAccount:
-      app: {} # single SA; auto-attached to the controller and named by fullname (headlamp); bound to cluster-admin in rbac.yaml
+      app: {} # single SA; auto-attached to the controller and named by fullname (headlamp); bound to cluster-admin in rbac.bindings below
+    rbac:
+      bindings:
+        headlamp: # ClusterRoleBinding: headlamp SA -> cluster-admin (ADR-0013 decision 6)
+          type: ClusterRoleBinding
+          roleRef:
+            kind: ClusterRole
+            name: cluster-admin
+          subjects:
+            - identifier: app # chart-rendered serviceAccount.app (named headlamp)
     defaultPodOptions:
       enableServiceLinks: false
       dnsConfig:
@@ -99,14 +116,4 @@ spec:
               - matchExpressions:
                   - key: "fuckoff.home.arpa/{{ .Release.Name }}"
                     operator: DoesNotExist
-    networkpolicies:
-      same-ns:
-        podSelector: {}
-        policyTypes: [Ingress, Egress]
-        rules:
-          ingress:
-            - from:
-                - podSelector: {}
-          egress:
-            - to:
-                - podSelector: {}
+    # no same-ns CNP: single-pod ns; ingress/egress covered by clusterwide CCNPs (RCA-verified)
