@@ -1,0 +1,112 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/bjw-s/helm-charts/app-template-5.0.1/charts/other/app-template/schemas/helmrelease-helm-v2.schema.json
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: &app headlamp
+  namespace: *app
+spec:
+  interval: 5m
+  chartRef:
+    kind: OCIRepository
+    name: app-template
+    namespace: *app
+  values:
+    controllers:
+      app:
+        type: deployment
+        replicas: 1
+        pod:
+          automountServiceAccountToken: true # headlamp authenticates to the kube-apiserver with this pod's ServiceAccount token (ADR-0013)
+          labels:
+            ingress.home.arpa/envoy-internal: allow # the envoy-internal HTTPRoute reaches the pod through this label
+            egress.home.arpa/apiserver: allow # egress to the kube-apiserver for in-cluster API calls
+        containers:
+          app:
+            image:
+              repository: ghcr.io/headlamp-k8s/headlamp
+              tag: v0.47.0@sha256:184b32c5df4ee137cd250dc9a8a70749bc4849b772f2842a56f44480500c43da
+            args:
+              - "-in-cluster"
+              - "-in-cluster-context-name=main" # pins the context name; avoids the kubeadm-config ConfigMap lookup that falls back to "main"
+              - "-unsafe-use-service-account-token" # ADR-0013: authenticate to the API server as this pod's SA; per-user auth is enforced by the envoy forward-auth gate
+            env:
+              TZ: "${CONFIG_TZ}"
+            ports:
+              - name: http
+                containerPort: 4466
+            securityContext:
+              readOnlyRootFilesystem: true
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: "10m"
+                memory: "64Mi"
+              limits:
+                cpu: "2"
+                memory: "256Mi"
+            probes:
+              liveness: &probe
+                enabled: true
+                type: HTTP
+                path: /
+                port: http
+              readiness:
+                <<: *probe
+    service:
+      app:
+        controller: app
+        ports:
+          http:
+            port: 80
+            targetPort: http
+            protocol: HTTP
+            appProtocol: http
+    route:
+      app:
+        hostnames: ["${APP_DNS_HEADLAMP}"]
+        parentRefs:
+          - name: envoy-internal
+            namespace: ingress
+            sectionName: internal
+    persistence:
+      tmp:
+        type: emptyDir
+        medium: Memory
+        sizeLimit: 16Mi # no advancedMounts: app-template auto-mounts this at /tmp in every controller
+    serviceAccount:
+      app: {} # single SA; auto-attached to the controller and named by fullname (headlamp); bound to cluster-admin in rbac.yaml
+    defaultPodOptions:
+      enableServiceLinks: false
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      hostUsers: false # internal-only app; user-namespace isolation (scaffold hardening default)
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100 # headlamp user in the image /etc/passwd (verified)
+        runAsGroup: &gid 101 # headlamp group in the image /etc/group (verified)
+        fsGroup: *gid
+        fsGroupChangePolicy: Always
+        seccompProfile: { type: "RuntimeDefault" }
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: "fuckoff.home.arpa/{{ .Release.Name }}"
+                    operator: DoesNotExist
+    networkpolicies:
+      same-ns:
+        podSelector: {}
+        policyTypes: [Ingress, Egress]
+        rules:
+          ingress:
+            - from:
+                - podSelector: {}
+          egress:
+            - to:
+                - podSelector: {}
