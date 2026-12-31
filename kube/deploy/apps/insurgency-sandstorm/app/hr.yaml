@@ -21,6 +21,7 @@ spec:
           labels:
             ingress.home.arpa/world: allow
             dns.home.arpa/l7: "true"
+            egress.home.arpa/internet-https: allow # mod.io sync and game telemetry over 443
         containers:
           app:
             image: &img
@@ -34,7 +35,7 @@ spec:
               PORT: &port 27102
               QUERYPORT: &query 27131
               MODS: "93636,98145,100175,132183,101966,98373,98685,1161703,164061,156146,125754,4437188,2862675"
-              MUTATORS: "NoRestrictedArea,MoreAmmo,JumpShoot,FastFunX,RoundProgress,WelcomeMessage,JoinLeaveMessage,FFReflectFix,Healthy,ImprovedAI"
+              MUTATORS: "NoRestrictedArea,MoreAmmo,JumpShoot,FastFunX,RoundProgress,WelcomeMessage,JoinLeaveMessage,FFReflectFix,Healthy,ImprovedAI,FullyLoaded" # FullyLoaded is a base-game mutator (no mod required)
               INIT_MAP: "Prison"
               INIT_SCENARIO: "Checkpoint_Security"
               SECURITYCODE:
@@ -48,13 +49,13 @@ spec:
                     name: insurgency-sandstorm-secrets
                     key: SECRET_SANDSTORM_PASSWORD
             securityContext: &sc
-              readOnlyRootFilesystem: true
+              readOnlyRootFilesystem: false # running deployment sets false; keep parity
               allowPrivilegeEscalation: false
               capabilities:
                 drop: ["ALL"]
             resources:
               requests:
-                cpu: "100m"
+                cpu: "1500m" # headroom for Director spawn bursts that pin ~1 core during rounds
               limits:
                 memory: "2Gi"
             # probes: # TODO: figure out UDP probes
@@ -108,7 +109,7 @@ spec:
           - subPath: data
             path: /home/steam/steamcmd/sandstorm
           - subPath: mods
-            path: /home/steam/steamcmd/mod.io
+            path: /home/steam/mod.io # SDK state.json lives under /home/steam/mod.io; old steamcmd/mod.io mount was not the SDK path
       config:
         type: configMap
         name: insurgency-sandstorm-config
