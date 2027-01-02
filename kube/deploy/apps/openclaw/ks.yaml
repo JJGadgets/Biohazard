@@ -48,7 +48,7 @@ spec:
       SNAP: *sc
       ACCESSMODE: &am "ReadWriteOnce"
       SNAP_ACCESSMODE: *am
-      VS_APP_CURRENT_VERSION: "ghcr.io/openclaw/openclaw:2026.12.15@sha256:53a39786e380ae9766459d790b593905bd39744edbb736e38de6da295df2f7d2"
+      VS_APP_CURRENT_VERSION: "ghcr.io/openclaw/openclaw:2026.12.27@sha256:d79d3e568b873ffb5980f8938b0eb21cd9082bde30104c8d057a6143971e8033"
       RUID: &uid "1000" # upstream `node` user
       RGID: *uid
       RFSG: *uid
@@ -97,7 +97,7 @@ spec:
       PG_SC: "local-xfs"
       PG_CONFIG_SIZE: "20Gi"
       PGBOUNCER_REPLICAS: "0"
-      PG_APP_CURRENT_VERSION: "ghcr.io/openclaw/openclaw:2026.12.15@sha256:53a39786e380ae9766459d790b593905bd39744edbb736e38de6da295df2f7d2"
+      PG_APP_CURRENT_VERSION: "ghcr.io/openclaw/openclaw:2026.12.27@sha256:d79d3e568b873ffb5980f8938b0eb21cd9082bde30104c8d057a6143971e8033"
   patches:
     - patch: |- # PHASE-1: a new cluster cannot recover-bootstrap from an empty bucket; PHASE-2 follow-up removes this patch after the first base backup
         - op: remove
