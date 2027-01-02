@@ -1,0 +1,16 @@
+---
+apiVersion: kopiur.home-operations.com/v1alpha1
+kind: Restore
+metadata:
+  name: "${PVC}-bootstrap"
+  labels:
+    kustomize.toolkit.fluxcd.io/prune: "disabled"
+spec:
+  source:
+    fromPolicy:
+      name: "${PVC}-kopia"
+      offset: 0 # 0 = latest snapshot
+  target:
+    populator: {} # passive populator, the PVC below claims this Restore
+  policy:
+    onMissingSnapshot: Continue # a fresh repo starts empty and seeds from the first backup

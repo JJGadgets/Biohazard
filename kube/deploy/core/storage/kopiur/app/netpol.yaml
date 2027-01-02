@@ -1,0 +1,21 @@
+---
+# yaml-language-server: $schema=https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/cilium.io/ciliumnetworkpolicy_v2.json
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: kopiur-probes
+  namespace: kopiur
+spec:
+  description: "Allow node kubelet probes to the controller and webhook pods"
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: kopiur
+  ingress:
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8081" # controller /healthz and /readyz
+              protocol: TCP
+            - port: "8443" # webhook /healthz and /readyz over TLS
+              protocol: TCP

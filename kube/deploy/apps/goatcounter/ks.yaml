@@ -34,7 +34,7 @@ spec:
   targetNamespace: *ns
   commonMetadata:
     labels: *l
-  path: ./kube/deploy/core/storage/volsync/template
+  path: ./kube/deploy/core/storage/kopiur/template
   dependsOn:
     - name: crds
       namespace: flux-system
@@ -55,12 +55,8 @@ spec:
       kind: PersistentVolumeClaim
       name: *pvc
       namespace: *ns
-    - apiVersion: volsync.backube/v1alpha1
-      kind: ReplicationSource
-      name: "goatcounter-data-r2-updates-restic"
-      namespace: *ns
   healthCheckExprs:
-    - apiVersion: volsync.backube/v1alpha1
-      kind: ReplicationSource
-      current: status.conditions.filter(s, s.status == "False").all(s, s.reason == "WaitingForManual" || s.reason == "WaitingForSchedule") && status.latestMoverStatus.result == "Successful"
-      failed: status.latestMoverStatus.result == "Failed" # TODO: add failed conditions
+    - apiVersion: kopiur.home-operations.com/v1alpha1
+      kind: Snapshot
+      current: status.phase == 'Succeeded' || status.phase == 'Unchanged'
+      failed: status.phase == 'Failed'

@@ -8,6 +8,7 @@
 | `storage/rook-ceph` | HA Ceph cluster (CephFS + RBD + RGW S3), the primary distributed storage |
 | `storage/democratic-csi` | Local hostpath, local XFS, and NAS ZFS (dataset + zvol) CSI drivers |
 | `storage/volsync` | Backup/restore of PVCs via Restic to Cloudflare R2 and Ceph RGW |
+| `storage/kopiur` | Trial Kopia-native PVC backup operator (alpha); template at `storage/kopiur/template/`, canary consumers only |
 | `storage/snapscheduler` | Scheduled CephFS/RBD volume snapshots |
 | `storage/fstrim` | Periodic fstrim on Ceph OSDs |
 | `storage/_external-snapshotter` + `_csi-addons` | VolumeSnapshot CRDs and Ceph CSI add-ons |
