@@ -1,0 +1,18 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: rethink
+  namespace: rethink
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: rethink
+  ingress:
+    - fromCIDRSet:
+        - cidr: "${IP_LG_WASHING_MACHINE_CIDR:=127.0.0.1/32}"
+      toPorts:
+        - ports:
+            - { port: "8443", protocol: TCP }
+            - { port: "8883", protocol: TCP }
+            - { port: "46030", protocol: TCP }
+            - { port: "47878", protocol: TCP }

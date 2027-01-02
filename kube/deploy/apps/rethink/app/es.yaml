@@ -1,0 +1,38 @@
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: rethink-config
+  namespace: rethink
+spec:
+  refreshInterval: 1m
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: 1p
+  dataFrom:
+    - extract:
+        key: "Rethink - ${CLUSTER_NAME}"
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: rethink-config
+    template:
+      type: Opaque
+      data:
+        config.json: |
+          {
+            "hostname": "rethink.internal",
+            "homeassistant": {
+              "mqtt_url": "mqtts://${APP_DNS_MOSQUITTO}:8883",
+              "discovery_prefix": "homeassistant",
+              "rethink_prefix": "rethink",
+              "mqtt_user": {{ .RETHINK_MQTT_USERNAME | toJson }},
+              "mqtt_pass": {{ .RETHINK_MQTT_PASSWORD | toJson }}
+            },
+            "ca_key_file": "/app/data/ca.key",
+            "ca_cert_file": "/app/data/ca.cert",
+            "https_port": { "bind": 8443, "advertise": 443 },
+            "mqtts_port": 8883,
+            "thinq1_https_port": 46030,
+            "thinq1_port": 47878,
+            "log": ["status"]
+          }
