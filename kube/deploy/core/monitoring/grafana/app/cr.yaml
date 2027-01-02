@@ -1,0 +1,90 @@
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: Grafana
+metadata:
+  name: grafana
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: grafana # instanceSelector target for all GrafanaDashboard/GrafanaDatasource CRs
+spec:
+  version: "docker.io/grafana/grafana:13.2.8@sha256:21cd774902828eb975f41b9364031b109bddd60f497f7372162eb7727aaccbc4"
+  config: # grafana.ini; all values are strings; top-level keys become [section] headers
+    server:
+      root_url: "https://${APP_DNS_GRAFANA}"
+    analytics:
+      check_for_updates: "false"
+      check_for_plugin_updates: "false"
+      reporting_enabled: "false"
+    auth:
+      oauth_auto_login: "true"
+    auth.generic_oauth:
+      enabled: "true"
+      name: "JJGadgets Auth"
+      scopes: "openid profile email groups"
+      empty_scopes: "false"
+      login_attribute_path: "preferred_username"
+      groups_attribute_path: "groups"
+      name_attribute_path: "name"
+    auth.generic_oauth.group_mapping:
+      org_id: "1"
+      role_attribute_path: "contains(groups[*], 'Role-Grafana-Admin') && 'GrafanaAdmin' || contains(groups[*], 'Role-Grafana-Viewer') && 'Viewer'"
+    auth.proxy:
+      enabled: "false"
+    auth.basic:
+      enabled: "true" # operator API auth needs basic auth (upstream #880/#2099); login form stays hidden
+      disable_login_form: "true"
+    auth.anonymous:
+      enabled: "false"
+    grafana_net:
+      url: "https://grafana.net"
+  deployment:
+    spec:
+      replicas: 1 # OIDC needs a specific session, thus 1 replica
+      template:
+        metadata:
+          labels:
+            tailscale.com/expose: "true"
+            authentik.home.arpa/https: "allow" # egress to Authentik OIDC :9443
+            ingress.home.arpa/envoy-internal: "allow" # envoy gateway -> pod opt-in; replaces the nginx-internal label
+        spec:
+          automountServiceAccountToken: false # zero-permission SA; hardening default
+          hostAliases:
+            - ip: "${APP_IP_AUTHENTIK}"
+              hostnames: ["${APP_DNS_AUTHENTIK}"]
+          containers:
+            - name: grafana # SMP merge key; must stay "grafana"
+              env:
+                - name: GF_EXPLORE_ENABLED
+                  value: "true"
+                - name: GF_LOG_MODE
+                  value: "console"
+                - name: GF_LOG_FILTERS
+                  value: "rendering:debug"
+                - name: GF_SECURITY_ALLOW_EMBEDDING
+                  value: "true"
+                - name: GF_SECURITY_COOKIE_SAMESITE
+                  value: "grafana" # kept from the old chart values; invalid SameSite token, existing behavior
+                - name: GF_DATE_FORMATS_USE_BROWSER_LOCALE
+                  value: "true"
+                - name: GF_AUTH_OAUTH_ALLOW_INSECURE_EMAIL_LOOKUP
+                  value: "true" # needed for proxy + OIDC auth methods, https://github.com/grafana/grafana/issues/70203#issuecomment-1609850174
+              envFrom:
+                - secretRef:
+                    name: grafana-secrets # ExternalSecret kept as-is (es.yaml)
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: "kubernetes.io/hostname"
+              whenUnsatisfiable: DoNotSchedule
+              labelSelector:
+                matchLabels:
+                  app: grafana # operator pod template label, not app.kubernetes.io/*
+  httpRoute: # operator creates and owns HTTPRoute grafana-httproute in ns monitoring
+    spec: # do not set rules here: the operator base rule already backendRefs grafana-service:3000 on path prefix /
+      parentRefs:
+        - group: gateway.networking.k8s.io
+          kind: Gateway
+          name: envoy-internal
+          namespace: ingress
+          sectionName: internal # HTTPS/443 listener, allowedRoutes from All
+      hostnames:
+        - "${APP_DNS_GRAFANA}"

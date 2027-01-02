@@ -1,0 +1,16 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: smartctl-exporter
+resources:
+  - dashboards.yaml
+configMapGenerator:
+  - name: smartctl-exporter-dashboards
+    files:
+      - smartctl-reefland.json # grafana.com gnetId 22604 revision 2
+      - smartctl-thomas.json # grafana.com gnetId 22381 revision 1
+      - smartctl-exporter.json # grafana.com gnetId 20204 revision 1
+generatorOptions:
+  disableNameSuffixHash: true
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: "disabled"

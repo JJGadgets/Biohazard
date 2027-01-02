@@ -1,0 +1,105 @@
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: crunchy-pgbackrest
+  namespace: pg
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Postgres
+  configMapRef:
+    name: pg-dashboards
+    key: pgbackrest.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: crunchy-pod-details
+  namespace: pg
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Postgres
+  configMapRef:
+    name: pg-dashboards
+    key: pod_details.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: crunchy-postgresql-details
+  namespace: pg
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Postgres
+  configMapRef:
+    name: pg-dashboards
+    key: postgresql_details.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: crunchy-postgresql-overview
+  namespace: pg
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Postgres
+  configMapRef:
+    name: pg-dashboards
+    key: postgresql_overview.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: crunchy-postgresql-service-health
+  namespace: pg
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Postgres
+  configMapRef:
+    name: pg-dashboards
+    key: postgresql_service_health.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: crunchy-prometheus-alerts
+  namespace: pg
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Postgres
+  configMapRef:
+    name: pg-dashboards
+    key: prometheus_alerts.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: crunchy-query-statistics
+  namespace: pg
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Postgres
+  configMapRef:
+    name: pg-dashboards
+    key: query_statistics.json

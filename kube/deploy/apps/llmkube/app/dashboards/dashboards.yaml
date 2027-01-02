@@ -1,0 +1,54 @@
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: vllm-grafana-net
+  namespace: llmkube
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: LLM
+  configMapRef:
+    name: llmkube-dashboards
+    key: vllm-grafana-net.json
+  datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
+    - inputName: DS_PROMETHEUS
+      datasourceName: prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: vllm-performance
+  namespace: llmkube
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: LLM
+  configMapRef:
+    name: llmkube-dashboards
+    key: performance_statistics.json
+  datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
+    - inputName: DS_PROMETHEUS
+      datasourceName: prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: vllm-query
+  namespace: llmkube
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: LLM
+  configMapRef:
+    name: llmkube-dashboards
+    key: query_statistics.json
+  datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
+    - inputName: DS_PROMETHEUS
+      datasourceName: prometheus

@@ -1,0 +1,327 @@
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: ceph-cluster
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: ceph-cluster.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: ceph-cluster-advanced
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: ceph-cluster-advanced.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: ceph-application-overview
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: ceph-application-overview.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: cephfs-overview
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: cephfs-overview.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: hosts-overview
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: hosts-overview.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: host-details
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: host-details.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: osds-overview
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: osds-overview.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: osd-device-details
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: osd-device-details.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: pool-overview
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: pool-overview.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: pool-detail
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: pool-detail.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: radosgw-overview
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: radosgw-overview.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: radosgw-detail
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: radosgw-detail.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: radosgw-sync-overview
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: radosgw-sync-overview.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: rgw-s3-analytics
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: rgw-s3-analytics.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: rbd-overview
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: rbd-overview.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: rbd-details
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: rbd-details.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: smb-overview
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: smb-overview.json
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: ceph-thomas
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: ceph-thomas.json
+  datasources: # the operator replaces the DS_VICTORIAMETRICS input with the datasource uid
+    - inputName: DS_VICTORIAMETRICS
+      datasourceName: prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: ceph-cluster-galexrt
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: ceph-cluster-galexrt.json
+  datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
+    - inputName: DS_PROMETHEUS
+      datasourceName: prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: ceph-pools-galexrt
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: ceph-pools-galexrt.json
+  datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
+    - inputName: DS_PROMETHEUS
+      datasourceName: prometheus
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: ceph-osd-galexrt
+  namespace: rook-ceph
+spec:
+  instanceSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  allowCrossNamespaceImport: true # the Grafana CR is in the monitoring namespace
+  folder: Ceph
+  configMapRef:
+    name: ceph-dashboards
+    key: ceph-osd-galexrt.json
+  datasources: # the operator replaces the DS_PROMETHEUS input with the datasource uid
+    - inputName: DS_PROMETHEUS
+      datasourceName: prometheus

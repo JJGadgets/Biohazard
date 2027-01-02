@@ -11,7 +11,8 @@ spec:
   commonMetadata:
     labels: *l
   path: ./kube/deploy/core/tls/cert-manager/app
-  dependsOn: []
+  dependsOn:
+    - name: 1-core-monitoring-grafana-operator
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

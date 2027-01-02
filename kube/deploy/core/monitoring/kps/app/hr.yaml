@@ -38,12 +38,12 @@ spec:
       enabled: false
     grafana:
       enabled: false
-      forceDeployDashboards: true
-      sidecar: # TODO: who did I yoink this from and why is this needed?
+      forceDeployDashboards: true # renders the dashboard ConfigMaps that the GrafanaDashboard CRs in ./dashboards reference
+      sidecar:
         dashboards:
           multicluster:
             etcd:
-              enabled: true
+              enabled: true # keeps the etcd dashboard cluster template variable visible (chart 83.4.0 etcd.yaml reads it)
     prometheusOperator:
       resources:
         requests:
@@ -58,18 +58,3 @@ spec:
             memory: 32M
           limits:
             memory: 32M
-  postRenderers:
-    - kustomize: # put KPS Grafana dashboards into Kubernetes folder, yoinked from bjw-s
-        patches:
-          - target:
-              version: v1
-              kind: ConfigMap
-              labelSelector: grafana_dashboard in (1)
-            patch: |-
-              apiVersion: v1
-              kind: ConfigMap
-              metadata:
-                name: not-used
-                namespace: not-used
-                annotations:
-                  grafana_folder: Kubernetes
