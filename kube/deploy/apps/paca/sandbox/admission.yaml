@@ -1,6 +1,6 @@
 ---
 # Sandbox pods get the gvisor runtime class by admission policy; no agent-runner knob exists (ADR-0008 decision 8).
-apiVersion: admissionregistration.k8s.io/v1beta1 # MAP is v1beta1 on k8s 1.35; the cluster enables the MutatingAdmissionPolicy gate and the v1beta1 runtime-config in talconfig.yaml
+apiVersion: admissionregistration.k8s.io/v1beta1 # MAP is v1beta1 on k8s 1.35; the cluster enables the MutatingAdmissionPolicy gate and the v1beta1 runtime-config in kube/clusters/biohazard/talos/machineconfig.yaml.j2
 kind: MutatingAdmissionPolicy
 metadata:
   name: paca-sandbox-gvisor-mutate # mutates every sandbox pod onto the gvisor runtime class

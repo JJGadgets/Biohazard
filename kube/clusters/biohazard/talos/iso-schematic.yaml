@@ -1,0 +1,13 @@
+---
+# ISO install-media schematic for the iso node (carried over unchanged from talconfig.yaml).
+customization:
+  extraKernelArgs:
+    # PCIe passthrough
+    - intel_iommu=on
+    - iommu=pt
+    - initcall_blacklist=algif_aead_init,esp4,esp6,rxrpc # https://copy.fail & Dirty Frag
+  systemExtensions:
+    officialExtensions:
+      - siderolabs/intel-ucode
+      - siderolabs/i915
+      - siderolabs/mei # Intel 12 gen & newer
