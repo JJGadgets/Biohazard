@@ -12,6 +12,17 @@ spec:
     - fromEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: *app
+    # opt-in clients; any namespace
+    - fromEndpoints:
+        - matchLabels:
+            egress.home.arpa/memini: allow
+          matchExpressions:
+            - key: io.kubernetes.pod.namespace
+              operator: Exists
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
   egress:
     # same namespace
     - toEndpoints:

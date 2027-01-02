@@ -1,0 +1,25 @@
+---
+# yaml-language-server: $schema=https://crds.jank.ing/external-secrets.io/externalsecret_v1beta1.json
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: &name hermes-secrets
+  namespace: ai
+spec:
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: 1p
+  dataFrom:
+    - extract:
+        key: "hermes - ${CLUSTER_NAME}"
+    - extract:
+        key: "memini - ${CLUSTER_NAME}"
+  target:
+    creationPolicy: Owner
+    deletionPolicy: Retain
+    name: *name
+    template:
+      type: Opaque
+      data:
+        API_SERVER_KEY: '{{ .api_server_key }}' # 16+ chars; the gateway refuses weaker keys
+        MEMINI_KEY_BIOHAZARD_HERMES: '{{ .MEMINI_KEY_BIOHAZARD_HERMES }}'
