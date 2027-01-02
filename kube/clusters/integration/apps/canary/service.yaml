@@ -1,0 +1,12 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: canary
+  namespace: canary
+spec:
+  selector:
+    app: canary # single label requirement; k8s-ir selector limit
+  ports:
+    - port: 80 # ClusterIP port routed to the canary
+      targetPort: 8080 # busybox httpd port

@@ -1,0 +1,106 @@
+---
+name: "Integration Tests"
+
+on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "kube/clusters/integration/**"
+      - "tests/integration/**"
+      - ".taskfiles/integration/**"
+      - "Taskfile.dist.yaml"
+      - ".github/workflows/integration.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.ref }} # one build per PR ref; rapid pushes cancel
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: k8s-ir integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 60 # measured cold build was ~75s to the prepare step; keep generous (ADR-0007)
+    env:
+      K8S_IR_SHA: 2af02961782799163252ca3af11028be8e63850c # Upstream tag v0.2.0 (2026-12-20); lib.sh cross-checks it.
+      NIXPKGS_REV: ac62194c3917d5f474c1a844b6fd6da2db95077d # pinned 2026-01-02; the nixos-25.05 channel revision at pin time; manual bump like K8S_IR_SHA
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # submodules stay off here; the step below initializes only the k8s-ir pin
+      - name: Initialize k8s-ir submodule # only the pin we need; skips the large k9s source submodule
+        run: git submodule update --init tests/integration/k8s-ir # lib.sh asserts the pinned SHA
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Configure <nixpkgs> # the k8s-ir build resolves <nixpkgs>
+        run: |
+          set -euo pipefail
+          nix-channel --list | grep -q ' nixpkgs$' || nix-channel --add https://channels.nixos.org/nixos-25.05 nixpkgs # channel list is '<url> <name>'
+          nix-channel --update nixpkgs
+          nix-instantiate --find-file nixpkgs # fail fast if <nixpkgs> is missing
+      - name: Warn on nixpkgs channel drift # non-fatal; the channel tip moves upstream
+        run: |
+          set -euo pipefail
+          # Read the current channel revision from the same URL nix-channel uses.
+          location="$(curl -fsSI 'https://channels.nixos.org/nixos-25.05' | tr -d '\r' | awk 'tolower($1) == "location:" { print $2 }' | tail -1)"
+          # The channel version string ends with the nixpkgs commit sha.
+          channel_sha="$(printf '%s' "$location" | sed -E 's/.*\.([0-9a-f]{12})$/\1/')"
+          if [[ "$channel_sha" != "${NIXPKGS_REV:0:12}" ]]; then
+            echo "::warning::nixpkgs channel revision moved: pinned ${NIXPKGS_REV}, channel now serves ${channel_sha}. Build inputs may have drifted; bump NIXPKGS_REV manually after review."
+          else
+            echo "nixpkgs channel revision matches the pin (${channel_sha})."
+          fi
+      - name: Install pinned tools # every download is version-pinned and checksum-verified
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          curl -fsS --retry 10 --retry-delay 2 -Lo bazelisk https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64
+          curl -fsS --retry 10 --retry-delay 2 -Lo bazelisk.sha256 https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64.sha256
+          # The published checksum must equal the pinned digest; then verify the binary against it.
+          [ "$(tr -d '[:space:]' < bazelisk.sha256)" = "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1" ]
+          echo "$(cat bazelisk.sha256)  bazelisk" | sha256sum -c -
+          install -m 0755 bazelisk "$HOME/.local/bin/bazel" # bazelisk reads the submodule .bazelversion (9.3.2)
+          curl -fsS --retry 10 --retry-delay 2 -Lo kubectl https://dl.k8s.io/release/v1.34.1/bin/linux/amd64/kubectl
+          echo "7721f265e18709862655affba5343e85e1980639395d5754473dafaadcaa69e3  kubectl" | sha256sum -c -
+          install -m 0755 kubectl "$HOME/.local/bin/kubectl" # upstream k8s-ir kubectl pin; skew documented in tests/integration/README.md
+          curl -fsS --retry 10 --retry-delay 2 -Lo kustomize.tar.gz https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.3.0/kustomize_v5.3.0_linux_amd64.tar.gz
+          echo "3ab32f92360d752a2a53e56be073b649abc1e7351b912c0fb32b960d1def854c  kustomize.tar.gz" | sha256sum -c -
+          tar -xzf kustomize.tar.gz -C "$HOME/.local/bin" kustomize # repo mise version
+          curl -fsS --retry 10 --retry-delay 2 -Lo yq https://github.com/mikefarah/yq/releases/download/v4.55.1/yq_linux_amd64
+          echo "6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  yq" | sha256sum -c -
+          install -m 0755 yq "$HOME/.local/bin/yq" # repo mise version
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Cache Bazel output base, catalog and Nix store # keyed by the submodule lock and SHA
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/bazel
+            .local/k8s-ir-work/images
+            /nix
+          key: ${{ runner.os }}-k8s-ir-${{ hashFiles('tests/integration/k8s-ir/MODULE.bazel.lock') }}-${{ env.K8S_IR_SHA }}-${{ env.NIXPKGS_REV }}
+          restore-keys: |
+            ${{ runner.os }}-k8s-ir-${{ hashFiles('tests/integration/k8s-ir/MODULE.bazel.lock') }}-
+            ${{ runner.os }}-k8s-ir-
+      - name: Build k8s-ir
+        run: tests/integration/run.sh build # submodule server binary plus prepared catalog
+      - name: Enable unprivileged user namespaces # k8s-ir rootless mode needs unprivileged userns+netns
+        run: |
+          # The hosted Ubuntu image blocks unprivileged userns for the runner user; this ephemeral VM flip is scoped to this job only.
+          # Evidence: fork runs 50522253205/50522806406 (flip works; non-root rootless+catalog creates workloads cleanly).
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true # flip the apparmor knob
+          echo "knob=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo unreadable)" # resulting value
+          timeout 5 unshare -Urn true && echo userns_net_probe=ok || echo userns_net_probe=BLOCKED # informational probe
+      - name: Run integration tests
+        run: tests/integration/run.sh # stretch tests skip when their capability env is unset
+      - name: Upload failure artifacts # logs and API dumps only; no kubeconfig or token material
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: integration-logs
+          path: |
+            .local/k8s-ir-work/logs
+            .local/k8s-ir-work/dumps
+          if-no-files-found: ignore

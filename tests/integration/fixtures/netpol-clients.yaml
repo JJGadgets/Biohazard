@@ -1,0 +1,32 @@
+---
+# Labeled client; the canary-ingress netpol allows it
+apiVersion: v1
+kind: Pod
+metadata:
+  name: canary-client-allow
+  namespace: canary
+  labels:
+    app.kubernetes.io/part-of: integration # opts into the ingress policy
+spec:
+  restartPolicy: Never # one-shot check
+  containers:
+    - name: check
+      image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1 # catalog image with wget
+      # Retry up to 10 times so a slow proxy does not fail the test
+      command: ["sh", "-c", "i=0; until wget -q -T 5 -O - http://canary/; do i=$((i+1)); [ $i -ge 10 ] && exit 1; sleep 1; done"] # expect success
+---
+# Unlabeled client; the canary-ingress netpol must deny it
+apiVersion: v1
+kind: Pod
+metadata:
+  name: canary-client-deny
+  namespace: canary
+  labels:
+    app: canary-client-deny # no part-of label, so the policy denies
+spec:
+  restartPolicy: Never # one-shot check
+  containers:
+    - name: check
+      image: registry.k8s.io/e2e-test-images/busybox:1.37.0-1 # catalog image with wget
+      # Denied connections fail every attempt; the pod ends Failed after 10 tries
+      command: ["sh", "-c", "i=0; until wget -q -T 5 -O - http://canary/; do i=$((i+1)); [ $i -ge 10 ] && exit 1; sleep 1; done"] # expect failure

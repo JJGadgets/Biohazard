@@ -1,0 +1,38 @@
+---
+# Label-based CiliumNetworkPolicy pair; enforced only in eBPF mode (guarded test 05)
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: canary-ingress
+  namespace: canary
+spec:
+  endpointSelector:
+    matchLabels:
+      app: canary # selects only the canary pods
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/part-of: integration # consumers opt in with this label
+      toPorts:
+        - ports:
+            - port: "8080" # the canary httpd port
+              protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: canary-egress-dns
+  namespace: canary
+spec:
+  endpointSelector:
+    matchLabels:
+      app: canary # selects only the canary pods
+  egress:
+    - toCIDR:
+        - 10.42.0.1/32 # k8s-ir in-cluster resolver address
+      toPorts:
+        - ports:
+            - port: "53" # DNS resolution
+              protocol: UDP
+            - port: "53" # DNS over TCP
+              protocol: TCP
