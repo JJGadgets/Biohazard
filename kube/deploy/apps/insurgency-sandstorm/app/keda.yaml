@@ -1,24 +1,34 @@
-# ---
-# # yaml-language-server: $schema=https://crds.jank.ing/keda.sh/scaledobject_v1alpha1.json
-# apiVersion: keda.sh/v1alpha1
-# kind: ScaledObject
-# metadata:
-#   name: &app insurgency-sandstorm
-#   namespace: *app
-# spec:
-#   cooldownPeriod: 0
-#   minReplicaCount: 0
-#   maxReplicaCount: 1
-#   scaleTargetRef:
-#     apiVersion: apps/v1
-#     kind: Deployment
-#     name: *app
-#   triggers:
-#     - name: *app
-#       type: prometheus
-#       metadata:
-#         serverAddress: http://vmsingle-victoria.monitoring.svc.cluster.local:8429
-#           # count(hubble_flows_processed_total{destination_workload="insurgency-sandstorm", traffic_direction="ingress", source="reserved:world", source_pod!~"coredns.*"} > 0) * count(irate(container_network_receive_bytes_total{pod=~"insurgency-sandstorm.*"}) >= 512)
-#         query: | # TODO: disabled temporarily because there's no metrics for detecting Cilium LB traffic to scale back up
-#           irate(hubble_flows_processed_total{destination_workload="insurgency-sandstorm", source="reserved:world", source_pod!~"coredns.*"})>0
-#         threshold: "1"
+---
+# yaml-language-server: $schema=https://crds.jank.ing/keda.sh/scaledobject_v1alpha1.json
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: &app insurgency-sandstorm
+  namespace: *app
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: *app
+  minReplicaCount: 0 # scale to zero when no players send packets
+  maxReplicaCount: 1 # one UE server holds the game state, never scale out
+  pollingInterval: 30 # check metrics every 30 seconds, also at zero replicas
+  cooldownPeriod: 900 # wait 15 minutes with no traffic before scale to zero
+  fallback:
+    failureThreshold: 3 # keep the server up if the metrics source fails
+    replicas: 1
+  triggers:
+    - name: wake # players send packets to the LB IP while the server is at zero
+      type: prometheus
+      metadata:
+        serverAddress: http://vmsingle-victoria.monitoring.svc.cluster.local:8429
+        query: |
+          sum(increase(hubble_drop_total{reason="SERVICE_BACKEND_NOT_FOUND",source="reserved:world",protocol="UDP",destination="${APP_IP_SANDSTORM}"}[5m]))
+        threshold: "1"
+    - name: activity # player traffic keeps the server up, idle traffic ends it
+      type: prometheus
+      metadata:
+        serverAddress: http://vmsingle-victoria.monitoring.svc.cluster.local:8429
+        query: |
+          sum(irate(hubble_flows_processed_total{destination_workload="insurgency-sandstorm",source="reserved:world"}[5m]))
+        threshold: "1"
